@@ -79,10 +79,17 @@ The five vulnerable branches run from their own compose file so they stay separa
 ```bash
 cd /opt/blackbox/banks
 docker compose -f docker-compose.banks.yml up -d --build
-sudo ufw allow 8101:8105/tcp        # players reach branches on 8101–8105
+
+# Publish the ports via nginx (the branches sit on internal networks, so
+# Docker can't publish their ports directly — the host proxies to them):
+sudo cp /opt/blackbox/deploy/nginx-banks.conf /etc/nginx/sites-available/blackbox-banks
+sudo ln -s /etc/nginx/sites-available/blackbox-banks /etc/nginx/sites-enabled/
+sudo nginx -t && sudo systemctl reload nginx
+
+sudo ufw allow 8101:8105/tcp        # only if ufw is enabled on your host
 ```
 
-Each branch is published on `0.0.0.0:810x` so teams can reach it directly by host and port (for example `http://YOUR_SERVER:8101/`). Every container runs read-only as a non-root user, with all Linux capabilities dropped, strict memory/CPU/process limits, and on its own internal Docker network, so even a full compromise of one branch stays inside that container. Read [`banks/README.md`](banks/README.md) before an event for the isolation details, how to change each flag, and the intended exploit for each branch.
+Teams then reach each branch by host and port, for example `http://YOUR_SERVER:8101/`. Every container runs read-only as a non-root user, with all Linux capabilities dropped, strict memory/CPU/process limits, and on its own internal Docker network with no outbound access, so even a full compromise of one branch stays inside that container. Read [`banks/README.md`](banks/README.md) before an event for the isolation details, how to change each flag, and the intended exploit for each branch.
 
 Stop and wipe the heist with `docker compose -f docker-compose.banks.yml down`. Branch state is in-memory only, so it resets on restart.
 

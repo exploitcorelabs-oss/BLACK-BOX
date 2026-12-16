@@ -8,7 +8,7 @@ Five deliberately vulnerable "bank branch" web apps for the BLACK BOX capture-th
 
 The vulnerabilities are real, so each target is boxed in tightly by `docker-compose.banks.yml`:
 
-- **Own container, own network.** Each branch runs in its own container on its own `internal` Docker network. An internal network has no gateway, so a target **cannot reach the internet, the host, the main BLACK BOX server, or the other branches.** Only its published HTTP port is reachable, so players can still load it.
+- **Own container, own network.** Each branch runs in its own container on its own `internal` Docker network, at a fixed address on its own subnet. An internal network blocks all outbound traffic, so a target **cannot reach the internet, the main BLACK BOX server, or the other branches.** Players still reach it because the host reverse-proxies the public port to the container (see "Running" below) — the host can route to a container on an internal bridge even though the container can't route out.
 - **No privileges.** Containers run as a non-root user (`cap_drop: ALL`, `no-new-privileges`), with a **read-only root filesystem** (branch 4 gets a small `tmpfs` for its key file). So even the command-injection branch only yields a shell inside a throwaway, powerless container.
 - **Resource caps.** Each is limited to 160 MB RAM, half a CPU and 128 processes, so a team cannot take down the host, and log files are capped.
 
@@ -19,20 +19,30 @@ Even with all that, treat the targets as disposable. If one gets into a strange 
 From the `banks/` directory, on the VPS:
 
 ```bash
+# 1. Start the five isolated targets
 docker compose -f docker-compose.banks.yml up -d --build
+
+# 2. Publish the ports through nginx. The branches sit on internal networks,
+#    so Docker can't publish their ports directly — the host proxies to them.
+sudo cp ../deploy/nginx-banks.conf /etc/nginx/sites-available/blackbox-banks
+sudo ln -s /etc/nginx/sites-available/blackbox-banks /etc/nginx/sites-enabled/
+sudo nginx -t && sudo systemctl reload nginx
+
+# 3. Only if ufw is enabled on your host:
+sudo ufw allow 8101:8105/tcp
 ```
 
-This publishes:
+This serves:
 
-| Branch | Bank | Port | Vulnerability |
-| --- | --- | --- | --- |
-| 1 | Riverside Mutual | 8101 | SQL injection (login bypass) |
-| 2 | Harbor City Credit Union | 8102 | IDOR / broken access control |
-| 3 | Summit Federal | 8103 | Broken JWT verification (`none` + weak secret) |
-| 4 | Eastgate Savings | 8104 | OS command injection |
-| 5 | Lakeshore Trust | 8105 | Business-logic flaw (negative transfer) |
+| Branch | Bank | Port | Container address | Vulnerability |
+| --- | --- | --- | --- | --- |
+| 1 | Riverside Mutual | 8101 | 10.240.101.10 | SQL injection (login bypass) |
+| 2 | Harbor City Credit Union | 8102 | 10.240.102.10 | IDOR / broken access control |
+| 3 | Summit Federal | 8103 | 10.240.103.10 | Broken JWT verification (`none` + weak secret) |
+| 4 | Eastgate Savings | 8104 | 10.240.104.10 | OS command injection |
+| 5 | Lakeshore Trust | 8105 | 10.240.105.10 | Business-logic flaw (negative transfer) |
 
-Players reach them at `http://<your-server>:8101` … `8105`. Open those ports in your firewall (e.g. `ufw allow 8101:8105/tcp`). The main BLACK BOX game page links to each branch automatically using the server's own hostname.
+Players reach them at `http://<your-server>:8101` … `8105`. The main BLACK BOX game page links to each branch automatically using the server's own hostname.
 
 Stop them with `docker compose -f docker-compose.banks.yml down`.
 

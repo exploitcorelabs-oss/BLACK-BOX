@@ -2,23 +2,36 @@
 #
 # ISOLATION (read banks/README.md before running):
 #   - Each target runs in its own container on its own INTERNAL network, so it
-#     has no route to the internet, to the host, to the main BLACK BOX server,
-#     or to the other challenge containers. The vulnerability stays inside the
-#     disposable target.
+#     has no route to the internet, to the host's other services, to the main
+#     BLACK BOX server, or to the other challenge containers. The vulnerability
+#     stays inside the disposable target.
 #   - Containers run as a non-root user, drop all Linux capabilities, cannot
 #     gain new privileges, have a read-only root filesystem, and are capped on
 #     memory, CPU and process count so one cannot take down the host.
-#   - Only the HTTP port of each target is published, so players can reach it.
+#
+# REACHING THE TARGETS. Docker silently ignores published `ports:` on an
+# `internal` network, so the targets are NOT published directly. Instead each
+# gets a fixed address on its own subnet, and the host reverse-proxies the
+# public ports 8101-8105 to them. Copy deploy/nginx-banks.conf to nginx (see
+# below) — the host can still reach a container on an internal bridge even
+# though the container cannot reach out.
+#
+# Fixed subnets are required: on a busy host Docker's default address pools can
+# be exhausted, and without an explicit subnet the bank networks fail to create.
+#
+# Start the targets:
+#   docker compose -f docker-compose.banks.yml up -d --build
+# Then publish the ports once (the proxy, not the firewall, exposes them):
+#   sudo cp ../deploy/nginx-banks.conf /etc/nginx/sites-available/blackbox-banks
+#   sudo ln -s /etc/nginx/sites-available/blackbox-banks /etc/nginx/sites-enabled/
+#   sudo nginx -t && sudo systemctl reload nginx
 #
 # Change a branch's flag by editing BRANCH_FLAG below (keep them in step with
-# the "banks" section of server/content.js). Start with:
-#   docker compose -f docker-compose.banks.yml up -d --build
+# the "banks" section of server/content.js).
 
 x-hardening: &hardening
   restart: unless-stopped
   read_only: true
-  tmpfs:
-    - /tmp
   cap_drop:
     - ALL
   security_opt:
@@ -37,8 +50,10 @@ services:
     container_name: blackbox-branch1
     environment:
       BRANCH_FLAG: "BLACKBOX-BANK{riverside_sql_injection_login_bypass}"
-    ports: ["8101:3000"]
-    networks: [branch1net]
+    tmpfs:
+      - /tmp
+    networks:
+      branch1net: { ipv4_address: 10.240.101.10 }
 
   branch2:
     <<: *hardening
@@ -46,8 +61,10 @@ services:
     container_name: blackbox-branch2
     environment:
       BRANCH_FLAG: "BLACKBOX-BANK{harbor_idor_broken_access_control}"
-    ports: ["8102:3000"]
-    networks: [branch2net]
+    tmpfs:
+      - /tmp
+    networks:
+      branch2net: { ipv4_address: 10.240.102.10 }
 
   branch3:
     <<: *hardening
@@ -55,8 +72,10 @@ services:
     container_name: blackbox-branch3
     environment:
       BRANCH_FLAG: "BLACKBOX-BANK{summit_jwt_none_and_weak_secret}"
-    ports: ["8103:3000"]
-    networks: [branch3net]
+    tmpfs:
+      - /tmp
+    networks:
+      branch3net: { ipv4_address: 10.240.103.10 }
 
   branch4:
     <<: *hardening
@@ -64,12 +83,13 @@ services:
     container_name: blackbox-branch4
     environment:
       BRANCH_FLAG: "BLACKBOX-BANK{eastgate_os_command_injection}"
-    # branch4 writes its key file at startup; give it a small writable tmpfs.
+    # branch4 writes its key file into vault/ at startup; the writable tmpfs
+    # must be owned by the container user (uid/gid 10001) or the app crashes.
     tmpfs:
       - /tmp
-      - /app/branch4-cmdi/vault
-    ports: ["8104:3000"]
-    networks: [branch4net]
+      - /app/branch4-cmdi/vault:uid=10001,gid=10001,mode=0700
+    networks:
+      branch4net: { ipv4_address: 10.240.104.10 }
 
   branch5:
     <<: *hardening
@@ -77,14 +97,27 @@ services:
     container_name: blackbox-branch5
     environment:
       BRANCH_FLAG: "BLACKBOX-BANK{lakeshore_negative_transfer_logic_flaw}"
-    ports: ["8105:3000"]
-    networks: [branch5net]
+    tmpfs:
+      - /tmp
+    networks:
+      branch5net: { ipv4_address: 10.240.105.10 }
 
-# Every network is internal: containers can accept published traffic but cannot
-# open outbound connections anywhere.
+# Every network is internal: containers accept proxied traffic from the host but
+# cannot open outbound connections anywhere. Each has an explicit subnet so it
+# can be created on a host whose default Docker address pools are in use.
 networks:
-  branch1net: { internal: true }
-  branch2net: { internal: true }
-  branch3net: { internal: true }
-  branch4net: { internal: true }
-  branch5net: { internal: true }
+  branch1net:
+    internal: true
+    ipam: { config: [{ subnet: 10.240.101.0/24 }] }
+  branch2net:
+    internal: true
+    ipam: { config: [{ subnet: 10.240.102.0/24 }] }
+  branch3net:
+    internal: true
+    ipam: { config: [{ subnet: 10.240.103.0/24 }] }
+  branch4net:
+    internal: true
+    ipam: { config: [{ subnet: 10.240.104.0/24 }] }
+  branch5net:
+    internal: true
+    ipam: { config: [{ subnet: 10.240.105.0/24 }] }
