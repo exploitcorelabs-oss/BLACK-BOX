@@ -5,7 +5,7 @@ A browser-based incident response investigation game with a live admin panel. Te
 This is a safe, fictional training game. It does not connect to any real system, use real credentials or patient data, send email, or perform any real cyber operation. All names, systems and addresses are made up, and domains use the reserved `.example` top-level domain.
 
 - **Game:** `/`, built with React (Vite).
-- **Admin panel:** `/admin`, protected by a password.
+- **Admin panel:** `/admin`, with an e-mail and password account. The first person to sign up there becomes the admin, and sign-up closes straight after.
 - **Server:** Node.js with Express. It stores teams and progress, checks every answer and the flag, and computes the scores. Answers, hints and the flag never reach players' browsers until they have earned them.
 
 ## Requirements
@@ -17,7 +17,7 @@ This is a safe, fictional training game. It does not connect to any real system,
 
 ```bash
 npm install
-cp .env.example .env            # set ADMIN_PASSWORD
+cp .env.example .env
 node --env-file=.env --watch server/index.js   # API on http://127.0.0.1:3000
 npm run dev                     # React app on http://localhost:5173 (proxies /api to the server)
 ```
@@ -34,7 +34,6 @@ Run the tests with `npm test`.
 git clone https://github.com/exploitcorelabs-oss/BLACK-BOX.git /opt/blackbox
 cd /opt/blackbox
 cp .env.example .env
-nano .env                       # set ADMIN_PASSWORD and SESSION_SECRET (openssl rand -hex 32)
 docker compose up -d --build
 ```
 
@@ -47,7 +46,7 @@ sudo useradd --system --home /opt/blackbox blackbox
 sudo git clone https://github.com/exploitcorelabs-oss/BLACK-BOX.git /opt/blackbox
 cd /opt/blackbox
 sudo npm ci && sudo npm run build && sudo npm prune --omit=dev
-sudo cp .env.example .env && sudo nano .env      # set ADMIN_PASSWORD and SESSION_SECRET
+sudo cp .env.example .env
 sudo mkdir -p data && sudo chown -R blackbox:blackbox data .env
 sudo cp deploy/blackbox.service /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl enable --now blackbox
@@ -70,8 +69,7 @@ Keep `TRUST_PROXY=1` in `.env` when nginx is in front, so rate limits see player
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `ADMIN_PASSWORD` | none | Password for `/admin`. Admin login is disabled until it is set. |
-| `SESSION_SECRET` | random per start | Signs admin sessions. Set it so admins stay signed in across restarts. |
+| `ADMIN_EMAIL` | none | Optional. When set, only this e-mail may create the first admin account. |
 | `PORT` | `3000` | Port to listen on. |
 | `HOST` | `127.0.0.1` | Address to bind. Use `0.0.0.0` inside Docker. |
 | `DATA_DIR` | `./data` | Where `db.json` (teams, progress, settings, activity) is stored. |
@@ -85,7 +83,11 @@ Keep `TRUST_PROXY=1` in `.env` when nginx is in front, so rate limits see player
 
 ## Running a challenge from the admin panel
 
-Sign in at `/admin` with `ADMIN_PASSWORD`. The panel refreshes every 5 seconds and shows:
+**Claim the admin account first.** On a fresh server, open `/admin` straight after deploying and create your account with your e-mail and a password of at least 10 characters. That first account becomes the admin and sign-up closes, so do it before you share the link (or set `ADMIN_EMAIL` so nobody else can claim it). Passwords are stored as scrypt hashes, sessions last 12 hours, and you can change your password from the panel's **Password** button.
+
+Locked out? Stop the server, run `npm run reset-admin` (or `docker compose run --rm blackbox node server/reset-admin.js`), start it again and create the account anew. Teams and scores are kept.
+
+The panel refreshes every 5 seconds and shows:
 
 - **Summary:** teams, how many are playing, finished teams, flags captured, average score and hints used.
 - **Challenge controls:**
@@ -142,6 +144,8 @@ All sound effects are synthesised live with the Web Audio API, so there are no a
 server/content.js     ALL game content: story, evidence, questions, accepted answers, hints, scoring, flag, debrief
 server/game.js        Answer checking, scoring, and what each player may see
 server/store.js       JSON-file storage (atomic writes)
+server/auth.js        Admin accounts: first sign-up becomes admin, scrypt password hashes, sessions
+server/reset-admin.js Removes admin accounts if you are locked out
 server/index.js       Express server: team API, admin API, security headers, rate limits, serves the built app
 client/src/game/      React game screens
 client/src/admin/     React admin panel

@@ -16,7 +16,83 @@ function loadToken() {
 }
 
 function Login({ onLogin }) {
+  const [status, setStatus] = useState(null);
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    api('/admin/status').then(setStatus).catch((e) => setError(e.message));
+  }, []);
+
+  const setup = status && status.setupRequired;
+  const submit = async (e) => {
+    e.preventDefault();
+    setError('');
+    if (setup && password !== confirm) {
+      setError('The two passwords do not match.');
+      return;
+    }
+    setBusy(true);
+    try {
+      const r = await api(setup ? '/admin/signup' : '/admin/login', { method: 'POST', body: { email, password } });
+      sessionStorage.setItem(KEY, JSON.stringify(r));
+      onLogin(r.token);
+    } catch (err) {
+      setError(err.message);
+      if (err.status === 403 && setup) api('/admin/status').then(setStatus).catch(() => {});
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <main className="main">
+      <section className="screen screen--center">
+        <div className="hero">
+          <span className="logo logo--lg" aria-hidden="true" />
+          <p className="eyebrow">Organiser console</p>
+          <h1 className="hero__title hero__title--sm">BLACK BOX<span>{setup ? 'Create the admin account' : 'Admin sign-in'}</span></h1>
+          {!status && !error && <p className="loading" role="status">Loading…</p>}
+          {(status || error) && (
+            <form className="panel form-team" onSubmit={submit} noValidate>
+              {setup && (
+                <p className="notice small">
+                  No admin exists yet. The account you create now becomes the only admin, and sign-up closes straight after.
+                </p>
+              )}
+              <label className="field-label" htmlFor="admin-email">E-mail</label>
+              <input id="admin-email" className="input" type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} autoFocus />
+              <label className="field-label field-gap" htmlFor="admin-pass">Password</label>
+              <input
+                id="admin-pass" className="input" type="password" autoComplete={setup ? 'new-password' : 'current-password'}
+                value={password} onChange={(e) => setPassword(e.target.value)} aria-describedby={setup ? 'pass-help' : undefined}
+              />
+              {setup && <p className="muted small" id="pass-help">At least 10 characters.</p>}
+              {setup && (
+                <>
+                  <label className="field-label field-gap" htmlFor="admin-pass2">Confirm password</label>
+                  <input id="admin-pass2" className="input" type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} />
+                </>
+              )}
+              <p className="field-error" role="alert">{error}</p>
+              <button type="submit" className="btn btn--primary btn--block" disabled={busy || !email || !password || (setup && !confirm)}>
+                {setup ? 'Create admin account' : 'Sign in'}
+              </button>
+            </form>
+          )}
+          <p className="fineprint"><a href="/">Back to the game</a></p>
+        </div>
+      </section>
+    </main>
+  );
+}
+
+function PasswordDialog({ open, onClose, token, onChanged }) {
+  const [current, setCurrent] = useState('');
+  const [next, setNext] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const submit = async (e) => {
@@ -24,9 +100,11 @@ function Login({ onLogin }) {
     setBusy(true);
     setError('');
     try {
-      const r = await api('/admin/login', { method: 'POST', body: { password } });
-      sessionStorage.setItem(KEY, JSON.stringify(r));
-      onLogin(r.token);
+      const r = await api('/admin/password', { method: 'POST', token, body: { current, next } });
+      onChanged(r);
+      setCurrent('');
+      setNext('');
+      onClose();
     } catch (err) {
       setError(err.message);
     } finally {
@@ -34,22 +112,20 @@ function Login({ onLogin }) {
     }
   };
   return (
-    <main className="main">
-      <section className="screen screen--center">
-        <div className="hero">
-          <span className="logo logo--lg" aria-hidden="true" />
-          <p className="eyebrow">Organiser console</p>
-          <h1 className="hero__title hero__title--sm">BLACK BOX<span>Admin panel</span></h1>
-          <form className="panel form-team" onSubmit={submit}>
-            <label className="field-label" htmlFor="admin-pass">Admin password</label>
-            <input id="admin-pass" className="input" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} autoFocus />
-            <p className="field-error" role="alert">{error}</p>
-            <button type="submit" className="btn btn--primary btn--block" disabled={busy || !password}>Sign in</button>
-          </form>
-          <p className="fineprint"><a href="/">Back to the game</a></p>
+    <Dialog open={open} onClose={onClose} labelledBy="pw-title">
+      <form onSubmit={submit}>
+        <h2 id="pw-title">Change password</h2>
+        <label className="field-label" htmlFor="pw-current">Current password</label>
+        <input id="pw-current" className="input" type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} autoFocus />
+        <label className="field-label field-gap" htmlFor="pw-next">New password (at least 10 characters)</label>
+        <input id="pw-next" className="input" type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} />
+        <p className="field-error" role="alert">{error}</p>
+        <div className="modal__actions">
+          <button type="button" className="btn btn--ghost" onClick={onClose}>Cancel</button>
+          <button type="submit" className="btn btn--primary" disabled={busy || !current || next.length < 10}>Change password</button>
         </div>
-      </section>
-    </main>
+      </form>
+    </Dialog>
   );
 }
 
@@ -130,11 +206,14 @@ export default function AdminApp() {
   const [tick, setTick] = useState(0);
   const [fetchedAt, setFetchedAt] = useState(Date.now());
 
-  const signOut = useCallback(() => {
+  const [pwOpen, setPwOpen] = useState(false);
+
+  const signOut = useCallback((callServer) => {
+    if (callServer === true) api('/admin/logout', { method: 'POST', token }).catch(() => {});
     sessionStorage.removeItem(KEY);
     setToken(null);
     setData(null);
-  }, []);
+  }, [token]);
 
   const refresh = useCallback(async () => {
     try {
@@ -223,12 +302,13 @@ export default function AdminApp() {
         </div>
         <p className="live-dot" role="status">
           <span className={'dot' + (error ? ' dot--bad' : '')} aria-hidden="true" />
-          {error ? 'Connection problem' : `Live · updated ${ago(Date.now() - fetchedAt)}`}
+          {error ? 'Connection problem' : `Live · updated ${ago(Date.now() - fetchedAt)} · ${data.admin.email}`}
         </p>
         <div className="topbar__actions">
           <button type="button" className="btn btn--ghost btn--sm" onClick={exportCsv}>Export CSV</button>
           <a className="btn btn--ghost btn--sm" href="/" target="_blank" rel="noreferrer">Open game</a>
-          <button type="button" className="btn btn--ghost btn--sm" onClick={signOut}>Sign out</button>
+          <button type="button" className="btn btn--ghost btn--sm" onClick={() => setPwOpen(true)} title={data.admin.email}>Password</button>
+          <button type="button" className="btn btn--ghost btn--sm" onClick={() => signOut(true)}>Sign out</button>
         </div>
       </header>
 
@@ -323,6 +403,11 @@ export default function AdminApp() {
           )}
         </section>
       </main>
+
+      <PasswordDialog
+        open={pwOpen} onClose={() => setPwOpen(false)} token={token}
+        onChanged={(r) => { sessionStorage.setItem(KEY, JSON.stringify(r)); setToken(r.token); }}
+      />
 
       <Dialog open={!!rename} onClose={() => setRename(null)} labelledBy="rename-title">
         {rename && (

@@ -3,17 +3,16 @@
  *
  *   PORT              port to listen on (default 3000)
  *   HOST              address to bind (default 127.0.0.1; use 0.0.0.0 in Docker)
- *   ADMIN_PASSWORD    password for /admin (admin login is disabled without it)
- *   SESSION_SECRET    secret that signs admin sessions (random per start if unset)
+ *   ADMIN_EMAIL       optional: only this e-mail may create the first admin account
  *   DATA_DIR          where db.json is kept (default ./data)
  *   TRUST_PROXY       set to 1 behind nginx so client IPs are read correctly
  */
 import express from 'express';
-import crypto from 'node:crypto';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import * as store from './store.js';
+import * as auth from './auth.js';
 import {
   STAGE_COUNT, content, publicContent, teamView, debriefView, computeScore, totalHints,
   submitAnswer, useHint, submitFlag
@@ -22,9 +21,6 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || '127.0.0.1';
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '';
-const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
-const ADMIN_SESSION_MS = 12 * 60 * 60 * 1000;
 const DIST = path.resolve(__dirname, '..', 'dist');
 
 store.load();
@@ -242,27 +238,58 @@ app.get('/api/leaderboard', (req, res) => {
 /* Admin API                                                          */
 /* ------------------------------------------------------------------ */
 
-const sign = (data) => crypto.createHmac('sha256', SESSION_SECRET).update(data).digest('hex');
-const safeEqual = (a, b) => {
-  const ha = crypto.createHash('sha256').update(String(a)).digest();
-  const hb = crypto.createHash('sha256').update(String(b)).digest();
-  return crypto.timingSafeEqual(ha, hb);
-};
-
 function requireAdmin(req, res, next) {
-  const [exp, sig] = bearer(req).split('.');
-  if (!exp || !sig || Number(exp) < Date.now() || !safeEqual(sig, sign('admin:' + exp))) {
-    return res.status(401).json({ error: 'Admin session expired. Sign in again.' });
-  }
+  const admin = auth.adminForToken(bearer(req));
+  if (!admin) return res.status(401).json({ error: 'Your admin session has expired. Sign in again.' });
+  req.admin = admin;
   next();
 }
 
-app.post('/api/admin/login', (req, res) => {
-  if (limited('admin:' + req.ip, 8, 5 * 60 * 1000)) return tooMany(res);
-  if (!ADMIN_PASSWORD) return res.status(503).json({ error: 'Admin login is disabled. Set ADMIN_PASSWORD on the server and restart it.' });
-  if (!safeEqual(req.body?.password ?? '', ADMIN_PASSWORD)) return res.status(401).json({ error: 'Wrong password.' });
-  const exp = String(Date.now() + ADMIN_SESSION_MS);
-  res.json({ token: exp + '.' + sign('admin:' + exp), expires: Number(exp) });
+const authLimited = (req, res) => {
+  if (limited('admin:' + req.ip, 10, 5 * 60 * 1000)) {
+    tooMany(res);
+    return true;
+  }
+  return false;
+};
+
+app.get('/api/admin/status', (req, res) => res.json({ setupRequired: auth.setupRequired(), emailLocked: !!process.env.ADMIN_EMAIL }));
+
+app.post('/api/admin/signup', async (req, res, next) => {
+  try {
+    if (authLimited(req, res)) return;
+    const r = await auth.signUp(req.body?.email, req.body?.password);
+    if (r.error) return res.status(r.status).json({ error: r.error });
+    store.addEvent(null, `Admin account created for ${r.admin.email}`);
+    store.save();
+    console.log(`Admin account created for ${r.admin.email}. Admin sign-up is now closed.`);
+    res.status(201).json(r.session);
+  } catch (e) { next(e); }
+});
+
+app.post('/api/admin/login', async (req, res, next) => {
+  try {
+    if (authLimited(req, res)) return;
+    const r = await auth.signIn(req.body?.email, req.body?.password);
+    if (r.error) return res.status(r.status).json({ error: r.error });
+    res.json(r.session);
+  } catch (e) { next(e); }
+});
+
+app.post('/api/admin/logout', requireAdmin, (req, res) => {
+  auth.signOut(bearer(req));
+  res.json({ ok: true });
+});
+
+app.post('/api/admin/password', requireAdmin, async (req, res, next) => {
+  try {
+    if (authLimited(req, res)) return;
+    const r = await auth.changePassword(req.admin, req.body?.current, req.body?.next);
+    if (r.error) return res.status(r.status).json({ error: r.error });
+    store.addEvent(null, 'Admin password changed');
+    store.save();
+    res.json(r.session);
+  } catch (e) { next(e); }
 });
 
 function adminTeamRow(t) {
@@ -303,6 +330,7 @@ app.get('/api/admin/overview', requireAdmin, (req, res) => {
   const finished = teams.filter((t) => t.endTime);
   res.json({
     serverTime: Date.now(),
+    admin: { email: req.admin.email },
     settings: db().settings,
     stages: content.stages.map((s) => s.short),
     stats: {
@@ -448,5 +476,5 @@ app.use((err, req, res, next) => {
 
 app.listen(PORT, HOST, () => {
   console.log(`BLACK BOX listening on http://${HOST}:${PORT}`);
-  if (!ADMIN_PASSWORD) console.warn('ADMIN_PASSWORD is not set: the admin panel login is disabled.');
+  if (auth.setupRequired()) console.warn('No admin account yet: the first person to open /admin and sign up becomes the admin.');
 });

@@ -541,3 +541,5 @@ a.btn { text-decoration: none; }
 .feed__item time { font-family: var(--mono); color: var(--muted); font-size: 0.85rem; }
 .feed__item.is-flag { background: var(--good-dim); }
 .feed__item.is-admin { color: var(--amber); }
+
+.field-gap { margin-top: 0.8rem; }

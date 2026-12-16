@@ -23,7 +23,9 @@ function defaults() {
       timeLimitMinutes: content.timeLimitMinutes
     },
     teams: {},
-    events: []
+    events: [],
+    admins: [],
+    adminSessions: {}
   };
 }
 

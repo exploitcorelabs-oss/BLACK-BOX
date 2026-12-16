@@ -2,7 +2,9 @@ services:
   blackbox:
     build: .
     restart: unless-stopped
-    env_file: .env
+    env_file:
+      - path: .env
+        required: false
     environment:
       HOST: 0.0.0.0
       DATA_DIR: /app/data
