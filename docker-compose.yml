@@ -1,0 +1,16 @@
+services:
+  blackbox:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      HOST: 0.0.0.0
+      DATA_DIR: /app/data
+    ports:
+      # Only reachable from the VPS itself; nginx proxies public traffic to it.
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - blackbox-data:/app/data
+
+volumes:
+  blackbox-data:

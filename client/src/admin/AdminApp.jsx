@@ -1,0 +1,342 @@
+import { useCallback, useEffect, useState } from 'react';
+import { api, clock, duration } from '../api.js';
+import Dialog from '../Dialog.jsx';
+import Icon from '../icons.jsx';
+
+const KEY = 'blackbox-admin';
+const POLL_MS = 5000;
+
+function loadToken() {
+  try {
+    const t = JSON.parse(sessionStorage.getItem(KEY));
+    return t && t.expires > Date.now() ? t.token : null;
+  } catch {
+    return null;
+  }
+}
+
+function Login({ onLogin }) {
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const submit = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      const r = await api('/admin/login', { method: 'POST', body: { password } });
+      sessionStorage.setItem(KEY, JSON.stringify(r));
+      onLogin(r.token);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <main className="main">
+      <section className="screen screen--center">
+        <div className="hero">
+          <span className="logo logo--lg" aria-hidden="true" />
+          <p className="eyebrow">Organiser console</p>
+          <h1 className="hero__title hero__title--sm">BLACK BOX<span>Admin panel</span></h1>
+          <form className="panel form-team" onSubmit={submit}>
+            <label className="field-label" htmlFor="admin-pass">Admin password</label>
+            <input id="admin-pass" className="input" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} autoFocus />
+            <p className="field-error" role="alert">{error}</p>
+            <button type="submit" className="btn btn--primary btn--block" disabled={busy || !password}>Sign in</button>
+          </form>
+          <p className="fineprint"><a href="/">Back to the game</a></p>
+        </div>
+      </section>
+    </main>
+  );
+}
+
+const STATUS_LABEL = { registered: 'Registered', playing: 'Playing', overtime: 'Overtime', finished: 'Finished' };
+const ago = (ms) => (ms < 60000 ? `${Math.max(0, Math.round(ms / 1000))} s ago` : ms < 3600000 ? `${Math.round(ms / 60000)} min ago` : `${Math.round(ms / 3600000)} h ago`);
+const timeOf = (t) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+
+function Toggle({ label, help, checked, onChange, disabled }) {
+  return (
+    <label className="toggle">
+      <input type="checkbox" role="switch" checked={checked} onChange={(e) => onChange(e.target.checked)} disabled={disabled} />
+      <span className="toggle__track" aria-hidden="true"><span className="toggle__thumb" /></span>
+      <span className="toggle__text"><strong>{label}</strong>{help && <span className="muted small">{help}</span>}</span>
+    </label>
+  );
+}
+
+function TeamRow({ t, rank, stages, now, onAction, busy }) {
+  const [confirm, setConfirm] = useState(null);
+  const remaining = t.startTime && !t.endTime ? t.timeLimitMs - (t.elapsedMs + now) : null;
+  return (
+    <tr>
+      <td className="num">{rank}</td>
+      <th scope="row" className="team-cell">
+        {t.name}
+        <span className="muted small">Seen {ago(Date.now() - t.lastSeen)}</span>
+      </th>
+      <td><span className={'status status--' + t.status}>{STATUS_LABEL[t.status]}</span></td>
+      <td>
+        <ol className="pips" aria-label={`${t.solved.filter(Boolean).length} of ${stages.length} stages solved, flag ${t.flag}`}>
+          {t.solved.map((s, i) => (
+            <li key={i} className={'pip' + (s ? ' is-done' : i === t.current ? ' is-active' : '')} title={`Stage ${i + 1}: ${stages[i]}`} />
+          ))}
+          <li className={'pip pip--flag is-' + t.flag} title={`Flag: ${t.flag}`}><Icon name="flag" /></li>
+        </ol>
+      </td>
+      <td className="num"><strong>{t.score.total}</strong></td>
+      <td className="num">{t.hints}</td>
+      <td className="num">{t.wrongAnswers + t.flagAttempts - (t.flag === 'captured' ? 1 : 0)}</td>
+      <td className="mono">
+        {t.startTime ? duration(t.elapsedMs + (t.endTime ? 0 : now)).replace(/ s$/, 's') : '—'}
+        {remaining !== null && (
+          <span className={'small ' + (remaining < 0 ? 'text-bad' : remaining < 600000 ? 'text-amber' : 'muted')}>
+            {remaining < 0 ? ` +${clock(remaining)} over` : ` ${clock(remaining)} left`}
+          </span>
+        )}
+        {t.extraMinutes !== 0 && <span className="muted small"> ({t.extraMinutes > 0 ? '+' : ''}{t.extraMinutes} min)</span>}
+      </td>
+      <td>
+        {confirm ? (
+          <div className="row-actions">
+            <span className="small">{confirm === 'reset' ? 'Reset progress?' : 'Delete team?'}</span>
+            <button type="button" className="btn btn--danger btn--xs" disabled={busy} onClick={() => { onAction(confirm, t); setConfirm(null); }}>Yes</button>
+            <button type="button" className="btn btn--ghost btn--xs" onClick={() => setConfirm(null)}>No</button>
+          </div>
+        ) : (
+          <div className="row-actions">
+            <button type="button" className="btn btn--ghost btn--xs" disabled={busy} onClick={() => onAction('time', t, 5)} aria-label={`Give ${t.name} 5 more minutes`}>+5 min</button>
+            <button type="button" className="btn btn--ghost btn--xs" disabled={busy} onClick={() => onAction('time', t, 15)} aria-label={`Give ${t.name} 15 more minutes`}>+15</button>
+            <button type="button" className="btn btn--ghost btn--xs" disabled={busy} onClick={() => onAction('rename', t)}>Rename</button>
+            <button type="button" className="btn btn--ghost btn--xs" disabled={busy} onClick={() => setConfirm('reset')}>Reset</button>
+            <button type="button" className="btn btn--ghost btn--xs btn--danger-text" disabled={busy} onClick={() => setConfirm('delete')}>Delete</button>
+          </div>
+        )}
+      </td>
+    </tr>
+  );
+}
+
+export default function AdminApp() {
+  const [token, setToken] = useState(loadToken);
+  const [data, setData] = useState(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [announcement, setAnnouncement] = useState('');
+  const [limit, setLimit] = useState('');
+  const [rename, setRename] = useState(null);
+  const [tick, setTick] = useState(0);
+  const [fetchedAt, setFetchedAt] = useState(Date.now());
+
+  const signOut = useCallback(() => {
+    sessionStorage.removeItem(KEY);
+    setToken(null);
+    setData(null);
+  }, []);
+
+  const refresh = useCallback(async () => {
+    try {
+      const d = await api('/admin/overview', { token });
+      setData(d);
+      setFetchedAt(Date.now());
+      setError('');
+      return d;
+    } catch (e) {
+      if (e.status === 401) signOut();
+      else setError(e.message);
+      return null;
+    }
+  }, [token, signOut]);
+
+  useEffect(() => {
+    if (!token) return undefined;
+    refresh().then((d) => {
+      if (d) {
+        setAnnouncement(d.settings.announcement);
+        setLimit(String(d.settings.timeLimitMinutes));
+      }
+    });
+    const id = window.setInterval(refresh, POLL_MS);
+    return () => window.clearInterval(id);
+  }, [token, refresh]);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setTick((n) => n + 1), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const call = async (path, opts) => {
+    setBusy(true);
+    try {
+      const r = await api(path, { token, ...opts });
+      await refresh();
+      return r;
+    } catch (e) {
+      if (e.status === 401) signOut();
+      setError(e.message);
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const setSetting = (patch) => call('/admin/settings', { method: 'POST', body: patch });
+
+  const onAction = (kind, t, arg) => {
+    if (kind === 'time') call(`/admin/teams/${t.id}/time`, { method: 'POST', body: { minutes: arg } });
+    if (kind === 'reset') call(`/admin/teams/${t.id}/reset`, { method: 'POST' });
+    if (kind === 'delete') call(`/admin/teams/${t.id}`, { method: 'DELETE' });
+    if (kind === 'rename') setRename({ id: t.id, name: t.name });
+  };
+
+  const exportCsv = async () => {
+    try {
+      const res = await fetch('/api/admin/export.csv', { headers: { Authorization: 'Bearer ' + token } });
+      if (!res.ok) throw new Error('Export failed (' + res.status + ').');
+      const url = URL.createObjectURL(await res.blob());
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `blackbox-scores-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      setError(e.message);
+    }
+  };
+
+  if (!token) return <Login onLogin={setToken} />;
+  if (!data) return <main className="main"><p className="loading" role="status">{error || 'Loading…'}</p></main>;
+
+  const s = data.settings;
+  const st = data.stats;
+  const now = Date.now() - fetchedAt; // time since the snapshot, so clocks keep running between polls
+  void tick;
+
+  return (
+    <>
+      <header className="topbar">
+        <div className="topbar__brand">
+          <span className="logo" aria-hidden="true" />
+          <span className="topbar__title">BLACK BOX <span className="topbar__sub">Admin panel</span></span>
+        </div>
+        <p className="live-dot" role="status">
+          <span className={'dot' + (error ? ' dot--bad' : '')} aria-hidden="true" />
+          {error ? 'Connection problem' : `Live · updated ${ago(Date.now() - fetchedAt)}`}
+        </p>
+        <div className="topbar__actions">
+          <button type="button" className="btn btn--ghost btn--sm" onClick={exportCsv}>Export CSV</button>
+          <a className="btn btn--ghost btn--sm" href="/" target="_blank" rel="noreferrer">Open game</a>
+          <button type="button" className="btn btn--ghost btn--sm" onClick={signOut}>Sign out</button>
+        </div>
+      </header>
+
+      <main id="main" className="main main--admin">
+        {error && <p className="toast toast--inline" role="alert">{error}</p>}
+
+        <section className="tiles" aria-label="Challenge summary">
+          {[
+            ['Teams', st.teams], ['Playing now', st.playing], ['Finished', st.finished],
+            ['Flags captured', st.flags], ['Average score', st.avgScore], ['Hints used', st.hints]
+          ].map(([label, v]) => (
+            <div key={label} className="tile"><span className="tile__v">{v}</span><span className="tile__l">{label}</span></div>
+          ))}
+        </section>
+
+        <div className="admin-grid">
+          <section className="card">
+            <h2 className="card__title">Challenge controls</h2>
+            <div className="controls">
+              <Toggle
+                label={s.submissionsOpen ? 'Challenge running' : 'Challenge paused'}
+                help="When paused, teams can read evidence but cannot start, answer, use hints or submit flags."
+                checked={s.submissionsOpen} disabled={busy} onChange={(v) => setSetting({ submissionsOpen: v })}
+              />
+              <Toggle label="Registration open" help="Allow new teams to sign up." checked={s.registrationOpen} disabled={busy} onChange={(v) => setSetting({ registrationOpen: v })} />
+              <Toggle label="Show leaderboard to teams" help="Finished teams see the live leaderboard on their debrief." checked={s.showLeaderboard} disabled={busy} onChange={(v) => setSetting({ showLeaderboard: v })} />
+              <Toggle label="Teams can reset themselves" help="Off for competitions. On for practice sessions." checked={s.allowTeamReset} disabled={busy} onChange={(v) => setSetting({ allowTeamReset: v })} />
+            </div>
+            <form className="inline-form" onSubmit={(e) => { e.preventDefault(); setSetting({ timeLimitMinutes: Number(limit) }); }}>
+              <label className="field-label" htmlFor="limit">Time limit for every team (minutes)</label>
+              <div className="inline-form__row">
+                <input id="limit" className="input" type="number" min="5" max="600" value={limit} onChange={(e) => setLimit(e.target.value)} />
+                <button type="submit" className="btn btn--primary" disabled={busy || Number(limit) === s.timeLimitMinutes}>Save</button>
+              </div>
+            </form>
+          </section>
+
+          <section className="card">
+            <h2 className="card__title">Announcement</h2>
+            <form onSubmit={(e) => { e.preventDefault(); setSetting({ announcement }); }}>
+              <label className="field-label" htmlFor="announce">Message shown at the top of every team’s screen</label>
+              <textarea id="announce" className="input textarea" maxLength={400} rows={3} value={announcement} onChange={(e) => setAnnouncement(e.target.value)} placeholder="e.g. 15 minutes left. Remember to file your report." />
+              <div className="inline-form__row">
+                <button type="submit" className="btn btn--primary" disabled={busy || announcement.trim() === s.announcement}>Post announcement</button>
+                <button type="button" className="btn btn--ghost" disabled={busy || !s.announcement} onClick={() => { setAnnouncement(''); setSetting({ announcement: '' }); }}>Clear</button>
+              </div>
+              {s.announcement && <p className="muted small">Live now: “{s.announcement}”</p>}
+            </form>
+            <h3 className="card__sub">Stage solves</h3>
+            <table className="data data--compact">
+              <thead><tr>{data.stages.map((n, i) => <th key={i} scope="col">{i + 1}. {n}</th>)}<th scope="col">Flag</th></tr></thead>
+              <tbody><tr>{st.stageSolves.map((n, i) => <td key={i} className="num">{n}</td>)}<td className="num">{st.flags}</td></tr></tbody>
+            </table>
+          </section>
+        </div>
+
+        <section className="card">
+          <h2 className="card__title">Teams <span className="muted">({data.teams.length})</span></h2>
+          {data.teams.length === 0 ? (
+            <p className="muted">No teams yet. Share the game link and teams will appear here as they register.</p>
+          ) : (
+            <div className="table-wrap" tabIndex={0} role="region" aria-label="Teams (scrollable)">
+              <table className="data admin-teams">
+                <thead>
+                  <tr>
+                    <th scope="col" className="num">#</th><th scope="col">Team</th><th scope="col">Status</th><th scope="col">Progress</th>
+                    <th scope="col" className="num">Score</th><th scope="col" className="num">Hints</th><th scope="col" className="num">Wrong</th>
+                    <th scope="col">Time</th><th scope="col">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.teams.map((t, i) => (
+                    <TeamRow key={t.id} t={t} rank={i + 1} stages={data.stages} now={now} busy={busy} onAction={onAction} />
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+
+        <section className="card">
+          <h2 className="card__title">Activity</h2>
+          {data.events.length === 0 ? <p className="muted">Nothing yet.</p> : (
+            <ol className="feed">
+              {data.events.map((e, i) => (
+                <li key={e.t + ':' + i} className={'feed__item' + (/FLAG/.test(e.text) ? ' is-flag' : e.team ? '' : ' is-admin')}>
+                  <time>{timeOf(e.t)}</time>
+                  <span>{e.team && <strong>{e.team} </strong>}{e.text}</span>
+                </li>
+              ))}
+            </ol>
+          )}
+        </section>
+      </main>
+
+      <Dialog open={!!rename} onClose={() => setRename(null)} labelledBy="rename-title">
+        {rename && (
+          <form onSubmit={async (e) => { e.preventDefault(); const r = await call(`/admin/teams/${rename.id}/rename`, { method: 'POST', body: { name: rename.name } }); if (r) setRename(null); }}>
+            <h2 id="rename-title">Rename team</h2>
+            <label className="field-label" htmlFor="rename-input">Team name</label>
+            <input id="rename-input" className="input" maxLength={40} value={rename.name} onChange={(e) => setRename({ ...rename, name: e.target.value })} autoFocus />
+            <div className="modal__actions">
+              <button type="button" className="btn btn--ghost" onClick={() => setRename(null)}>Cancel</button>
+              <button type="submit" className="btn btn--primary" disabled={busy || !rename.name.trim()}>Save</button>
+            </div>
+          </form>
+        )}
+      </Dialog>
+    </>
+  );
+}

@@ -5,15 +5,14 @@
  * the story, the evidence, the questions, the accepted answers, the hints,
  * the scoring and the FINAL FLAG.
  *
+ * This file stays on the server. Players' browsers only receive a public
+ * copy with every answer, hint, explanation and the flag removed
+ * (see publicContent() in server/game.js). Answers are checked on the server.
+ *
  * All people, systems, addresses and records below are FICTIONAL.
  * Domains use the reserved ".example" top-level domain.
- *
- * NOTE FOR INSTRUCTORS: this file is delivered to the browser, so anyone can
- * read the answers with the browser's developer tools. That is fine for a
- * classroom or practice session. For a public competition, validate answers
- * and the flag on a server instead (see README.md).
  */
-window.GAME_CONTENT = {
+const content = {
   title: 'BLACK BOX',
   subtitle: 'The Northstar Incident',
   timeLimitMinutes: 90,
@@ -498,3 +497,4 @@ window.GAME_CONTENT = {
     ]
   }
 };
+export default content;

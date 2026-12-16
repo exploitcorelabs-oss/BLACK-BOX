@@ -1,33 +1,119 @@
 # BLACK BOX: The Northstar Incident
 
-A browser-based incident response investigation game. Teams play an incident response team at **Northstar Health**, a fictional clinic where patient appointments were altered overnight. They work through simulated emails, sign-in records, staff schedules, access logs and chat messages to find out what happened and recommend a response.
+A browser-based incident response investigation game with a live admin panel. Teams play an incident response team at **Northstar Health**, a fictional clinic where patient appointments were altered overnight. They work through simulated emails, sign-in records, staff schedules, access logs and chat messages to find out what happened and recommend a response.
 
 This is a safe, fictional training game. It does not connect to any real system, use real credentials or patient data, send email, or perform any real cyber operation. All names, systems and addresses are made up, and domains use the reserved `.example` top-level domain.
 
-## Running the game
+- **Game:** `/`, built with React (Vite).
+- **Admin panel:** `/admin`, protected by a password.
+- **Server:** Node.js with Express. It stores teams and progress, checks every answer and the flag, and computes the scores. Answers, hints and the flag never reach players' browsers until they have earned them.
 
-There is no build step and there are no dependencies. Any of these work:
+## Requirements
 
-- Open `index.html` directly in a modern browser.
-- Or serve the folder, for example `python3 -m http.server 8000` and open <http://localhost:8000>.
-- Or host the folder on any static host (GitHub Pages, Netlify, an internal web server).
+- Node.js 20.19 or newer (22 LTS recommended), or Docker.
+- About 100 MB of RAM. One small VPS handles a class or a typical event.
 
-Progress is saved in the browser's `localStorage`, so a refresh keeps the team name, current stage, answers, hints and start time. Use **Reset** in the header (with a confirmation step) to start over on that device.
+## Quick start (development)
+
+```bash
+npm install
+cp .env.example .env            # set ADMIN_PASSWORD
+node --env-file=.env --watch server/index.js   # API on http://127.0.0.1:3000
+npm run dev                     # React app on http://localhost:5173 (proxies /api to the server)
+```
+
+Open <http://localhost:5173> to play and <http://localhost:5173/admin> for the admin panel.
+
+Run the tests with `npm test`.
+
+## Deploying on a VPS
+
+### Option A: Docker (simplest)
+
+```bash
+git clone https://github.com/exploitcorelabs-oss/BLACK-BOX.git /opt/blackbox
+cd /opt/blackbox
+cp .env.example .env
+nano .env                       # set ADMIN_PASSWORD and SESSION_SECRET (openssl rand -hex 32)
+docker compose up -d --build
+```
+
+The app listens on `127.0.0.1:3000`. Team data lives in the `blackbox-data` Docker volume and survives restarts and rebuilds. Put nginx in front of it (below) for HTTPS.
+
+### Option B: Node with systemd
+
+```bash
+sudo useradd --system --home /opt/blackbox blackbox
+sudo git clone https://github.com/exploitcorelabs-oss/BLACK-BOX.git /opt/blackbox
+cd /opt/blackbox
+sudo npm ci && sudo npm run build && sudo npm prune --omit=dev
+sudo cp .env.example .env && sudo nano .env      # set ADMIN_PASSWORD and SESSION_SECRET
+sudo mkdir -p data && sudo chown -R blackbox:blackbox data .env
+sudo cp deploy/blackbox.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now blackbox
+```
+
+Check it with `systemctl status blackbox` and `journalctl -u blackbox -f`.
+
+### HTTPS with nginx
+
+```bash
+sudo cp deploy/nginx.conf /etc/nginx/sites-available/blackbox   # edit server_name
+sudo ln -s /etc/nginx/sites-available/blackbox /etc/nginx/sites-enabled/
+sudo nginx -t && sudo systemctl reload nginx
+sudo certbot --nginx -d game.example.com
+```
+
+Keep `TRUST_PROXY=1` in `.env` when nginx is in front, so rate limits see players' real IP addresses. Only expose ports 80 and 443 in your firewall (for example `ufw allow 'Nginx Full'`).
+
+### Configuration
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `ADMIN_PASSWORD` | none | Password for `/admin`. Admin login is disabled until it is set. |
+| `SESSION_SECRET` | random per start | Signs admin sessions. Set it so admins stay signed in across restarts. |
+| `PORT` | `3000` | Port to listen on. |
+| `HOST` | `127.0.0.1` | Address to bind. Use `0.0.0.0` inside Docker. |
+| `DATA_DIR` | `./data` | Where `db.json` (teams, progress, settings, activity) is stored. |
+| `TRUST_PROXY` | off | Set to `1` behind nginx. |
+
+### Backups and updates
+
+- **Back up** `data/db.json` (or the Docker volume) before and after an event. It is a single small JSON file.
+- **Update:** `git pull`, then `docker compose up -d --build`, or `npm ci && npm run build && sudo systemctl restart blackbox`.
+- **Fresh event:** stop the server, move `data/db.json` somewhere safe, and start it again.
+
+## Running a challenge from the admin panel
+
+Sign in at `/admin` with `ADMIN_PASSWORD`. The panel refreshes every 5 seconds and shows:
+
+- **Summary:** teams, how many are playing, finished teams, flags captured, average score and hints used.
+- **Challenge controls:**
+  - **Challenge running / paused.** While paused, teams can still read evidence but cannot start, answer, use hints or submit flags. Pause before the start, then resume it so everyone starts together.
+  - **Registration open.** Close it once all teams have joined.
+  - **Show leaderboard to teams.** Finished teams then see a live leaderboard on their debrief.
+  - **Teams can reset themselves.** Off for competitions, so a team cannot wipe its hint penalties. Turn it on for practice sessions.
+  - **Time limit** for every team, in minutes.
+- **Announcement:** a message shown at the top of every team's screen, with a sound. Teams pick it up within 10 seconds.
+- **Teams:** status, progress through the six stages and the flag, score, hints, wrong answers, time used and time left. For each team: **+5 min**, **+15** (extra time), **Rename**, **Reset** (erase its progress) and **Delete**. Reset and Delete ask for confirmation.
+- **Stage solves:** how many teams have solved each stage, which shows where teams get stuck.
+- **Activity:** a live feed of registrations, solves, hints, wrong flag attempts, flag captures and admin actions.
+- **Export CSV:** the scoreboard with ranks, scores, hints, attempts and times.
 
 ## Game flow
 
-1. Enter a team name.
-2. Read or skip the four-scene story briefing (it can be reopened at any time from the header).
-3. Read the mission screen and start the 90-minute countdown.
-4. Solve six sequential stages. Each unlocks only after the previous one is answered correctly:
+1. Enter a team name. Names are unique; the team's progress is saved on the server, and the browser keeps a private team token, so a refresh restores everything.
+2. Read or skip the four-scene story briefing. It can be reopened at any time from the header.
+3. Read the mission screen and start the countdown (90 minutes by default).
+4. Solve six stages. Each unlocks only after the previous one is answered correctly:
    1. **Spot the bait**: a suspicious email.
    2. **Who signed in?**: shift schedule and sign-in log.
    3. **Where did the account go?**: system map and access events.
    4. **What changed?**: change log and staff chat.
    5. **What should happen first?**: pick the three best response actions.
    6. **Final report**: a short structured incident report, partly pre-filled from earlier answers.
-5. Submit the final flag.
-6. See the score, the intended solution and the debrief, then play again if desired.
+5. Submit the final flag. After three wrong attempts a team may continue without it.
+6. See the score, the intended solution and the debrief.
 
 The timer creates urgency but never stops a team from finishing. After it reaches zero it counts overtime.
 
@@ -48,21 +134,26 @@ The score never drops below zero.
 
 ## Sound
 
-All sound effects are synthesised live with the Web Audio API, so there are no audio files to download. Correct answers, wrong answers, hints, stage unlocks and timer milestones each have their own sound, a few faint "anomaly" sounds play at random during the investigation, and capturing the flag plays a deliberately strange sequence. Sound can be switched off from the header, and the choice is remembered.
+All sound effects are synthesised live with the Web Audio API, so there are no audio files. Correct answers, wrong answers, hints, stage unlocks, announcements and timer milestones each have their own sound. Faint random "anomaly" sounds play during the investigation, and capturing the flag plays a deliberately strange sequence. Teams can switch sound off from the header.
 
 ## Project structure
 
 ```
-index.html            Page shell, header and dialogs
-css/styles.css        All styles (dark navy, cyan and amber theme; responsive; reduced-motion aware)
-js/game-content.js    ALL game content: story, evidence, questions, accepted answers, hints, scoring, flag, debrief
-js/sound.js           Synthesised sound effects
-js/app.js             Game logic, rendering, timer, scoring and persistence
+server/content.js     ALL game content: story, evidence, questions, accepted answers, hints, scoring, flag, debrief
+server/game.js        Answer checking, scoring, and what each player may see
+server/store.js       JSON-file storage (atomic writes)
+server/index.js       Express server: team API, admin API, security headers, rate limits, serves the built app
+client/src/game/      React game screens
+client/src/admin/     React admin panel
+client/src/sound.js   Synthesised sound effects
+client/src/styles.css Styles (dark navy, cyan and amber; responsive; reduced-motion aware)
+test/                 Server tests (node --test)
+deploy/               nginx and systemd examples
+Dockerfile, docker-compose.yml
 ```
 
 ## Instructor notes
 
-- **Changing the content or the flag.** Everything an instructor may want to change is in `js/game-content.js`. The flag is `flag.answer` near the top of that file. Flag matching ignores capitalisation and surrounding whitespace, but the text itself must match exactly.
-- **Answers are visible to anyone who looks.** This MVP checks answers and the flag in the browser, so a player can read them with the browser's developer tools or by opening `js/game-content.js`. That is acceptable for a classroom or practice session. **A public competition should validate answers and flags on a server**, keeping them out of the code sent to players, and should rate-limit submissions.
+- **Changing the content or the flag.** Edit `server/content.js` and restart the server. The flag is `flag.answer` near the top. Flag matching ignores capitalisation and surrounding whitespace, but the text itself must match exactly.
+- **Answers stay on the server.** Players' browsers receive only the evidence and questions. Hints arrive when a team pays for them, explanations after a stage is solved, and the full solution and flag only after a team finishes. Answer and flag submissions are rate-limited per team, and admin login attempts are rate-limited per IP address.
 - **Accessibility.** All controls work with the keyboard, focus is clearly visible, screen changes and feedback are announced to screen readers, and animations are disabled for players who prefer reduced motion.
-- **Resetting between sessions.** On shared machines, press **Reset** (or **Play again** at the end) before the next team starts.

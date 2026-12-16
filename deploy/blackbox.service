@@ -1,0 +1,21 @@
+# /etc/systemd/system/blackbox.service
+# Assumes the app is in /opt/blackbox, owned by a "blackbox" user, with /opt/blackbox/.env filled in.
+[Unit]
+Description=BLACK BOX: The Northstar Incident
+After=network.target
+
+[Service]
+Type=simple
+User=blackbox
+WorkingDirectory=/opt/blackbox
+EnvironmentFile=/opt/blackbox/.env
+Environment=NODE_ENV=production
+ExecStart=/usr/bin/node server/index.js
+Restart=on-failure
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/opt/blackbox/data
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
