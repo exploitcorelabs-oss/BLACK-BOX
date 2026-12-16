@@ -15,8 +15,11 @@ import * as store from './store.js';
 import * as auth from './auth.js';
 import {
   STAGE_COUNT, content, publicContent, teamView, debriefView, computeScore, totalHints,
-  submitAnswer, useHint, submitFlag
+  submitAnswer, useHint, submitFlag, overall, submitBank, useBankHint, submitTeaser, useTeaserHint
 } from './game.js';
+
+const BANK_COUNT = content.banks.branches.length;
+const TEASER_COUNT = content.teasers.items.length;
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 3000);
@@ -83,7 +86,7 @@ function teamPayload(team) {
     team: { id: team.id, name: team.name },
     progress: teamView(team.progress),
     timeLimitMs: timeLimitMs(team),
-    settings: { announcement: s.announcement, submissionsOpen: s.submissionsOpen, showLeaderboard: s.showLeaderboard, allowTeamReset: s.allowTeamReset },
+    settings: { announcement: s.announcement, submissionsOpen: s.submissionsOpen, showLeaderboard: s.showLeaderboard, allowTeamReset: s.allowTeamReset, welcome: s.welcome || null },
     serverTime: Date.now()
   };
 }
@@ -121,7 +124,7 @@ const PUBLIC_CONTENT = publicContent();
 app.get('/api/health', (req, res) => res.json({ ok: true }));
 
 app.get('/api/content', (req, res) => {
-  res.json({ ...PUBLIC_CONTENT, registrationOpen: db().settings.registrationOpen, timeLimitMinutes: db().settings.timeLimitMinutes });
+  res.json({ ...PUBLIC_CONTENT, arena: content.arena, registrationOpen: db().settings.registrationOpen, timeLimitMinutes: db().settings.timeLimitMinutes });
 });
 
 app.post('/api/teams', (req, res) => {
@@ -193,7 +196,7 @@ app.post('/api/finish', requireTeam, requireStarted, (req, res) => {
   if (!p.flag.solved && !p.flag.skipped) return res.status(409).json({ error: 'Submit the flag first.' });
   if (!p.endTime) {
     p.endTime = Date.now();
-    store.addEvent(req.team, `finished with ${computeScore(p).total} points`);
+    store.addEvent(req.team, `finished the investigation with ${overall(p).total} points total`);
     store.save();
   }
   res.json({ debrief: debriefView(p), ...teamPayload(req.team) });
@@ -207,6 +210,49 @@ app.post('/api/reset', requireTeam, (req, res) => {
   res.json(teamPayload(req.team));
 });
 
+/* ----- Bank heist round ----- */
+
+app.post('/api/bank', requireTeam, requireOpen, requireStarted, (req, res) => {
+  if (limited('bank:' + req.team.id, 30, 60 * 1000)) return tooMany(res);
+  const r = submitBank(req.team.progress, req.body?.flag);
+  if (r.event) store.addEvent(req.team, r.event);
+  store.save();
+  res.json({ ok: r.ok, already: r.already, branch: r.branch, message: r.message, heistComplete: r.heistComplete, ...teamPayload(req.team) });
+});
+
+app.post('/api/bank/:idx/hint', requireTeam, requireOpen, requireStarted, (req, res) => {
+  const idx = Number.parseInt(req.params.idx, 10);
+  if (!(idx >= 0 && idx < BANK_COUNT)) return res.status(404).json({ error: 'Unknown branch.' });
+  const r = useBankHint(req.team.progress, idx);
+  if (r.error) return res.status(409).json({ error: r.error, ...teamPayload(req.team) });
+  store.addEvent(req.team, r.event);
+  store.save();
+  res.json({ hint: r.hint, ...teamPayload(req.team) });
+});
+
+/* ----- Brain-teaser round ----- */
+
+app.post('/api/teasers/:idx/answer', requireTeam, requireOpen, requireStarted, (req, res) => {
+  if (limited('teaser:' + req.team.id, 40, 60 * 1000)) return tooMany(res);
+  const idx = Number.parseInt(req.params.idx, 10);
+  if (!(idx >= 0 && idx < TEASER_COUNT)) return res.status(404).json({ error: 'Unknown teaser.' });
+  const r = submitTeaser(req.team.progress, idx, req.body?.answer);
+  if (r.error) return res.status(409).json({ error: r.error, ...teamPayload(req.team) });
+  if (r.event) store.addEvent(req.team, r.event);
+  store.save();
+  res.json({ ok: r.ok, message: r.message, ...teamPayload(req.team) });
+});
+
+app.post('/api/teasers/:idx/hint', requireTeam, requireOpen, requireStarted, (req, res) => {
+  const idx = Number.parseInt(req.params.idx, 10);
+  if (!(idx >= 0 && idx < TEASER_COUNT)) return res.status(404).json({ error: 'Unknown teaser.' });
+  const r = useTeaserHint(req.team.progress, idx);
+  if (r.error) return res.status(409).json({ error: r.error, ...teamPayload(req.team) });
+  store.addEvent(req.team, r.event);
+  store.save();
+  res.json({ hint: r.hint, ...teamPayload(req.team) });
+});
+
 app.get('/api/debrief', requireTeam, (req, res) => {
   if (!req.team.progress.endTime) return res.status(409).json({ error: 'Finish the challenge first.' });
   res.json({ debrief: debriefView(req.team.progress) });
@@ -216,17 +262,22 @@ function leaderboard() {
   return Object.values(db().teams)
     .map((t) => {
       const p = t.progress;
+      const o = overall(p);
       return {
         name: t.name,
-        score: computeScore(p).total,
-        solved: p.stages.filter((s) => s.solved).length,
+        score: o.total,
+        stages: p.stages.filter((s) => s.solved).length,
+        banks: o.rounds.banks.cleared,
+        teasers: o.rounds.teasers.solved,
         flag: p.flag.solved,
+        heistDone: o.heistDone,
+        heistAt: o.heistAt,
         finished: !!p.endTime,
         elapsedMs: p.startTime ? (p.endTime || Date.now()) - p.startTime : null
       };
     })
     .filter((r) => r.elapsedMs !== null)
-    .sort((a, b) => b.score - a.score || b.solved - a.solved || a.elapsedMs - b.elapsedMs);
+    .sort((a, b) => b.score - a.score || b.banks - a.banks || a.elapsedMs - b.elapsedMs);
 }
 
 app.get('/api/leaderboard', (req, res) => {
@@ -296,6 +347,8 @@ function adminTeamRow(t) {
   const p = t.progress;
   const now = Date.now();
   const limit = timeLimitMs(t);
+  const o = overall(p);
+  const inv = computeScore(p);
   const elapsed = p.startTime ? (p.endTime || now) - p.startTime : 0;
   const wrong = p.stages.reduce((n, s) => n + s.attempts - (s.solved ? 1 : 0), 0);
   let status = 'registered';
@@ -315,17 +368,23 @@ function adminTeamRow(t) {
     extraMinutes: t.extraMinutes || 0,
     current: Math.min(p.current, STAGE_COUNT),
     solved: p.stages.map((s) => s.solved),
-    hints: totalHints(p),
+    hints: totalHints(p) + (p.banks || []).reduce((n, b) => n + b.hints, 0) + (p.teasers || []).reduce((n, t) => n + t.hints, 0),
     wrongAnswers: wrong,
     flag: p.flag.solved ? 'captured' : p.flag.skipped ? 'skipped' : p.stages[STAGE_COUNT - 1].solved ? 'trying' : 'locked',
     flagAttempts: p.flag.attempts,
     reportCorrect: p.report.results ? Object.values(p.report.results).filter(Boolean).length : null,
-    score: computeScore(p)
+    banks: (p.banks || []).map((b) => b.solved),
+    teasers: (p.teasers || []).map((t) => t.solved),
+    heistDone: o.heistDone,
+    heistAt: o.heistAt,
+    investigationScore: inv.total,
+    score: o.total,
+    scoreMax: o.maxTotal
   };
 }
 
 app.get('/api/admin/overview', requireAdmin, (req, res) => {
-  const teams = Object.values(db().teams).map(adminTeamRow).sort((a, b) => b.score.total - a.score.total || a.createdAt - b.createdAt);
+  const teams = Object.values(db().teams).map(adminTeamRow).sort((a, b) => b.score - a.score || a.createdAt - b.createdAt);
   const started = teams.filter((t) => t.startTime);
   const finished = teams.filter((t) => t.endTime);
   res.json({
@@ -338,9 +397,17 @@ app.get('/api/admin/overview', requireAdmin, (req, res) => {
       playing: teams.filter((t) => t.status === 'playing' || t.status === 'overtime').length,
       finished: finished.length,
       flags: teams.filter((t) => t.flag === 'captured').length,
-      avgScore: started.length ? Math.round(started.reduce((n, t) => n + t.score.total, 0) / started.length) : 0,
+      avgScore: started.length ? Math.round(started.reduce((n, t) => n + t.score, 0) / started.length) : 0,
       hints: teams.reduce((n, t) => n + t.hints, 0),
-      stageSolves: content.stages.map((_, i) => teams.filter((t) => t.solved[i]).length)
+      stageSolves: content.stages.map((_, i) => teams.filter((t) => t.solved[i]).length),
+      bankSolves: content.banks.branches.map((_, i) => teams.filter((t) => t.banks[i]).length),
+      teaserSolves: content.teasers.items.map((_, i) => teams.filter((t) => t.teasers[i]).length),
+      heistWinners: teams.filter((t) => t.heistDone).sort((a, b) => a.heistAt - b.heistAt).map((t) => ({ name: t.name, at: t.heistAt }))
+    },
+    rounds: {
+      banks: content.banks.branches.map((b) => ({ name: b.name, port: b.port })),
+      teasers: content.teasers.items.map((t) => t.title),
+      maxTotal: 100 + content.banks.branches.length * content.scoring.bankPoints + content.teasers.items.length * content.scoring.teaserPoints
     },
     teams,
     events: db().events.slice(0, 120)
@@ -382,6 +449,17 @@ app.post('/api/admin/settings', requireAdmin, (req, res) => {
   if (changes.length) store.addEvent(null, 'Admin: ' + changes.join(', '));
   store.save();
   res.json({ settings: s });
+});
+
+app.post('/api/admin/welcome', requireAdmin, (req, res) => {
+  const raw = String(req.body?.text ?? '').replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, '').trim().slice(0, 400);
+  const text = raw || content.arena.welcomeDefault;
+  // A new id each time so every team's browser speaks it once, even if the
+  // same text is sent twice.
+  db().settings.welcome = { text, id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), at: Date.now() };
+  store.addEvent(null, 'Admin: played the arena welcome');
+  store.save();
+  res.json({ welcome: db().settings.welcome });
 });
 
 function adminTeam(req, res) {
@@ -440,12 +518,13 @@ const csvCell = (v) => {
 };
 
 app.get('/api/admin/export.csv', requireAdmin, (req, res) => {
-  const header = ['Rank', 'Team', 'Score', 'Status', 'Stages solved', 'Flag', 'Hints', 'Wrong answers', 'Flag attempts',
-    'Report fields correct', 'Started', 'Finished', 'Time taken (min)'];
-  const rows = Object.values(db().teams).map(adminTeamRow).sort((a, b) => b.score.total - a.score.total || a.elapsedMs - b.elapsedMs);
+  const header = ['Rank', 'Team', 'Total score', 'Investigation', 'Banks cleared', 'Teasers solved', 'Heist complete', 'Status',
+    'Stages solved', 'Flag', 'Hints', 'Wrong answers', 'Flag attempts', 'Report fields correct', 'Started', 'Finished', 'Time taken (min)'];
+  const rows = Object.values(db().teams).map(adminTeamRow).sort((a, b) => b.score - a.score || a.elapsedMs - b.elapsedMs);
   const lines = [header.join(',')].concat(
     rows.map((t, i) => [
-      i + 1, t.name, t.score.total, t.status, t.solved.filter(Boolean).length, t.flag, t.hints, t.wrongAnswers, t.flagAttempts,
+      i + 1, t.name, t.score, t.investigationScore, t.banks.filter(Boolean).length, t.teasers.filter(Boolean).length,
+      t.heistDone ? 'yes' : 'no', t.status, t.solved.filter(Boolean).length, t.flag, t.hints, t.wrongAnswers, t.flagAttempts,
       t.reportCorrect ?? '', t.startTime ? new Date(t.startTime).toISOString() : '', t.endTime ? new Date(t.endTime).toISOString() : '',
       t.startTime ? (t.elapsedMs / 60000).toFixed(1) : ''
     ].map(csvCell).join(','))

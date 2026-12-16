@@ -5,6 +5,7 @@ import Icon from '../icons.jsx';
 import Dialog from '../Dialog.jsx';
 import { TeamScreen, BriefingScene, MissionScreen, FlagScreen, DebriefScreen } from './screens.jsx';
 import StageScreen from './Stage.jsx';
+import { RoundBar, BanksScreen, TeasersScreen } from './rounds.jsx';
 
 const TOKEN_KEY = 'blackbox-token';
 const UI_KEY = 'blackbox-ui';
@@ -12,7 +13,23 @@ const SOUND_KEY = 'blackbox-sound';
 const WARNINGS = [30, 10, 1, 0];
 const POLL_MS = 10000;
 
-const freshUi = () => ({ screen: 'briefing', briefScene: 0, view: 0, drafts: {}, linkOpen: false, warned: {} });
+const freshUi = () => ({ screen: 'briefing', round: 'investigation', briefScene: 0, view: 0, drafts: {}, linkOpen: false, warned: {} });
+
+// Speak the admin's welcome using the browser's built-in speech synthesis.
+// No audio files to host. Silently does nothing where speech is unavailable.
+function speakWelcome(text) {
+  try {
+    const synth = window.speechSynthesis;
+    if (!synth || !window.SpeechSynthesisUtterance || !text) return;
+    synth.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.rate = 0.98;
+    u.pitch = 0.9;
+    synth.speak(u);
+  } catch {
+    /* speech is a nice-to-have */
+  }
+}
 
 export default function GameApp() {
   const [content, setContent] = useState(null);
@@ -35,6 +52,8 @@ export default function GameApp() {
   const lastKey = useRef(null);
   const lastAnnouncement = useRef(null);
   const primed = useRef(false);
+  const lastWelcome = useRef(null);
+  const welcomeInit = useRef(false);
 
   const announce = useCallback((msg) => {
     setLive('');
@@ -69,6 +88,18 @@ export default function GameApp() {
       announce('Announcement from the organisers: ' + a);
     }
     lastAnnouncement.current = a;
+    // Spoken "welcome to the arena", triggered by the admin. Speak it once per
+    // new broadcast; don't replay an old one when the page first loads.
+    const w = payload.settings.welcome;
+    const wid = w && w.id ? w.id : null;
+    if (!welcomeInit.current) {
+      welcomeInit.current = true;
+      lastWelcome.current = wid; // remember what was already broadcast before we joined
+    } else if (wid && wid !== lastWelcome.current) {
+      lastWelcome.current = wid;
+      speakWelcome(w.text);
+      announce('Arena announcement: ' + w.text);
+    }
     if (!payload.progress.startTime) setDebrief(null);
   }, [announce]);
 
@@ -101,15 +132,15 @@ export default function GameApp() {
     return () => window.clearInterval(id);
   }, []);
 
-  /* Work out which screen to show. */
+  /* Work out which round and screen to show. */
   const p = data && data.progress;
   const stageCount = content ? content.stages.length : 6;
+  const round = p && p.startTime ? (ui.round || 'investigation') : 'investigation';
   let screen = !token || !data ? 'team' : ui.screen;
   if (p) {
     if (!p.startTime && ['stage', 'flag', 'debrief'].includes(screen)) screen = 'mission';
     if (p.startTime && ['briefing', 'mission'].includes(screen)) screen = 'stage';
     if (screen === 'flag' && !p.stages[stageCount - 1].solved) screen = 'stage';
-    if (p.endTime) screen = 'debrief';
     if (screen === 'debrief' && !p.endTime) screen = p.stages[stageCount - 1].solved ? 'flag' : 'stage';
   }
   const view = p ? Math.min(ui.view, p.current, stageCount - 1) : 0;
@@ -162,7 +193,7 @@ export default function GameApp() {
   }, [screen, showBoard]);
 
   /* Move focus to the new heading when the screen changes. */
-  const screenKey = screen + ':' + (screen === 'stage' ? view : screen === 'briefing' ? ui.briefScene : '');
+  const screenKey = round + ':' + screen + ':' + (screen === 'stage' ? view : screen === 'briefing' ? ui.briefScene : '');
   useEffect(() => {
     if (lastKey.current !== null && lastKey.current !== screenKey) {
       const h = document.getElementById('screen-title');
@@ -233,6 +264,41 @@ export default function GameApp() {
     announce('Hint: ' + r.hint);
   });
 
+  const bankSubmit = (value) => run(async () => {
+    const r = await api('/bank', { method: 'POST', token, body: { flag: value } });
+    apply(r);
+    if (r.ok && !r.already) {
+      if (r.heistComplete) { S.play('flag'); setFlash(true); window.setTimeout(() => setFlash(false), 1600); }
+      else S.play('correct');
+    } else if (!r.ok) {
+      S.play('wrong');
+    }
+    announce(r.message);
+    return r;
+  });
+
+  const bankHint = (idx) => run(async () => {
+    const r = await api(`/bank/${idx}/hint`, { method: 'POST', token });
+    apply(r);
+    S.play('hint');
+    announce('Hint: ' + r.hint);
+  });
+
+  const teaserAnswer = (idx, value) => run(async () => {
+    const r = await api(`/teasers/${idx}/answer`, { method: 'POST', token, body: { answer: value } });
+    apply(r);
+    S.play(r.ok ? 'correct' : 'wrong');
+    announce(r.message);
+    return r;
+  });
+
+  const teaserHint = (idx) => run(async () => {
+    const r = await api(`/teasers/${idx}/hint`, { method: 'POST', token });
+    apply(r);
+    S.play('hint');
+    announce('Hint: ' + r.hint);
+  });
+
   const submitFlag = (value) => run(async () => {
     const r = await api('/flag', { method: 'POST', token, body: { flag: value } });
     apply(r);
@@ -291,8 +357,10 @@ export default function GameApp() {
 
   const settings = data ? data.settings : {};
   const showHeader = screen !== 'team' && !(screen === 'briefing' && !p.startTime);
-  const stageLabel = screen === 'stage' ? `${view + 1} / ${stageCount}` : screen === 'flag' ? 'Flag' : screen === 'debrief' ? 'Done'
-    : p && p.startTime ? `${Math.min(p.current + 1, stageCount)} / ${stageCount}` : '—';
+  const inRounds = !!(p && p.startTime);
+  const roundLabel = round === 'banks' ? 'Bank heist' : round === 'teasers' ? 'Teasers'
+    : screen === 'stage' ? `Stage ${view + 1}/${stageCount}` : screen === 'flag' ? 'Flag' : screen === 'debrief' ? 'Results'
+    : inRounds ? `Stage ${Math.min(p.current + 1, stageCount)}/${stageCount}` : '—';
   const timerCls = 'hud__item hud__item--timer' + (left < 0 && p && p.startTime ? ' is-over' : left <= 600000 && p && p.startTime && !p.endTime ? ' is-low' : '');
   const timerLabel = !p || !p.startTime ? 'Time limit' : left < 0 ? 'Overtime' : p.endTime ? 'Finished' : 'Time left';
   const timerText = !p || !p.startTime ? clock(data ? data.timeLimitMs : content.timeLimitMinutes * 60000) : (left < 0 ? '+' : '') + clock(left);
@@ -300,7 +368,11 @@ export default function GameApp() {
   const common = { content, data, busy, ui, patchUi };
 
   let body;
-  if (screen === 'team') body = <TeamScreen content={content} busy={busy} onSubmit={register} />;
+  if (round === 'banks') {
+    body = <BanksScreen content={content} data={data} busy={busy} onSubmit={bankSubmit} onHint={bankHint} />;
+  } else if (round === 'teasers') {
+    body = <TeasersScreen content={content} data={data} busy={busy} onAnswer={teaserAnswer} onHint={teaserHint} />;
+  } else if (screen === 'team') body = <TeamScreen content={content} busy={busy} onSubmit={register} />;
   else if (screen === 'briefing') {
     body = (
       <section className="screen screen--center"><div className="panel panel--scene">
@@ -372,9 +444,9 @@ export default function GameApp() {
           </div>
           <dl className="hud">
             <div className="hud__item"><dt>Team</dt><dd>{data.team.name}</dd></div>
-            <div className="hud__item"><dt>Stage</dt><dd>{stageLabel}</dd></div>
+            <div className="hud__item"><dt>Round</dt><dd>{roundLabel}</dd></div>
             <div className={timerCls}><dt>{timerLabel}</dt><dd>{timerText}</dd></div>
-            <div className="hud__item"><dt>Score</dt><dd>{p.score.total}</dd></div>
+            <div className="hud__item"><dt>Score</dt><dd>{p.overall.total}</dd></div>
           </dl>
           <div className="topbar__actions">
             <button type="button" className="btn btn--ghost btn--sm" onClick={() => { setDialogScene(0); setBriefOpen(true); }}>Briefing</button>
@@ -385,6 +457,8 @@ export default function GameApp() {
           </div>
         </header>
       )}
+
+      {inRounds && <RoundBar content={content} data={data} round={round} onRound={(r) => patchUi({ round: r })} />}
 
       {data && (settings.announcement || !settings.submissionsOpen) && (
         <div className="banners">

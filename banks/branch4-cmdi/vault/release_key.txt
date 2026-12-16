@@ -1,0 +1,2 @@
+Vault release key (submit this in BLACK BOX):
+BLACKBOX-BANK{eastgate_os_command_injection}

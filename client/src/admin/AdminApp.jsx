@@ -162,7 +162,18 @@ function TeamRow({ t, rank, stages, now, onAction, busy }) {
           <li className={'pip pip--flag is-' + t.flag} title={`Flag: ${t.flag}`}><Icon name="flag" /></li>
         </ol>
       </td>
-      <td className="num"><strong>{t.score.total}</strong></td>
+      <td>
+        <div className="roundcols" aria-label={`${t.banks.filter(Boolean).length} of ${t.banks.length} banks cleared`}>
+          {t.banks.map((s, i) => <span key={i} className={'rpip rpip--bank' + (s ? ' on' : '')} title={`Bank ${i + 1}`} />)}
+        </div>
+        {t.heistDone && <span className="heist-flag small" title="Cleared every bank">heist ✓</span>}
+      </td>
+      <td>
+        <div className="roundcols" aria-label={`${t.teasers.filter(Boolean).length} of ${t.teasers.length} teasers solved`}>
+          {t.teasers.map((s, i) => <span key={i} className={'rpip' + (s ? ' on' : '')} title={`Teaser ${i + 1}`} />)}
+        </div>
+      </td>
+      <td className="num"><strong>{t.score}</strong></td>
       <td className="num">{t.hints}</td>
       <td className="num">{t.wrongAnswers + t.flagAttempts - (t.flag === 'captured' ? 1 : 0)}</td>
       <td className="mono">
@@ -201,6 +212,8 @@ export default function AdminApp() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [announcement, setAnnouncement] = useState('');
+  const [welcome, setWelcome] = useState('');
+  const [welcomeSet, setWelcomeSet] = useState(false);
   const [limit, setLimit] = useState('');
   const [rename, setRename] = useState(null);
   const [tick, setTick] = useState(0);
@@ -237,6 +250,7 @@ export default function AdminApp() {
         setLimit(String(d.settings.timeLimitMinutes));
       }
     });
+    api('/content').then((c) => setWelcome(c.arena.welcomeDefault)).catch(() => {});
     const id = window.setInterval(refresh, POLL_MS);
     return () => window.clearInterval(id);
   }, [token, refresh]);
@@ -262,6 +276,11 @@ export default function AdminApp() {
   };
 
   const setSetting = (patch) => call('/admin/settings', { method: 'POST', body: patch });
+
+  const playWelcome = async () => {
+    const r = await call('/admin/welcome', { method: 'POST', body: { text: welcome } });
+    if (r) { setWelcomeSet(true); window.setTimeout(() => setWelcomeSet(false), 4000); }
+  };
 
   const onAction = (kind, t, arg) => {
     if (kind === 'time') call(`/admin/teams/${t.id}/time`, { method: 'POST', body: { minutes: arg } });
@@ -318,11 +337,22 @@ export default function AdminApp() {
         <section className="tiles" aria-label="Challenge summary">
           {[
             ['Teams', st.teams], ['Playing now', st.playing], ['Finished', st.finished],
-            ['Flags captured', st.flags], ['Average score', st.avgScore], ['Hints used', st.hints]
+            ['Flags captured', st.flags], ['Full heists', st.heistWinners.length], ['Avg score', st.avgScore]
           ].map(([label, v]) => (
             <div key={label} className="tile"><span className="tile__v">{v}</span><span className="tile__l">{label}</span></div>
           ))}
         </section>
+
+        {st.heistWinners.length > 0 && (
+          <section className="card heist-banner">
+            <h2 className="card__title">Bank heist — teams that cleared all {data.rounds.banks.length} vaults</h2>
+            <ol className="heist-list">
+              {st.heistWinners.map((w, i) => (
+                <li key={w.name}><span className="heist-rank">{i === 0 ? '🏆 Winner' : `#${i + 1}`}</span> <strong>{w.name}</strong> <span className="muted small">at {timeOf(w.at)}</span></li>
+              ))}
+            </ol>
+          </section>
+        )}
 
         <div className="admin-grid">
           <section className="card">
@@ -357,13 +387,34 @@ export default function AdminApp() {
               </div>
               {s.announcement && <p className="muted small">Live now: “{s.announcement}”</p>}
             </form>
-            <h3 className="card__sub">Stage solves</h3>
-            <table className="data data--compact">
-              <thead><tr>{data.stages.map((n, i) => <th key={i} scope="col">{i + 1}. {n}</th>)}<th scope="col">Flag</th></tr></thead>
-              <tbody><tr>{st.stageSolves.map((n, i) => <td key={i} className="num">{n}</td>)}<td className="num">{st.flags}</td></tr></tbody>
-            </table>
+            <h3 className="card__sub">Spoken welcome</h3>
+            <p className="muted small">Pushes a spoken message to every team’s screen (their browser reads it aloud). Use it to kick off the arena.</p>
+            <textarea className="input textarea" maxLength={400} rows={2} value={welcome} onChange={(e) => setWelcome(e.target.value)} aria-label="Welcome message" />
+            <div className="inline-form__row">
+              <button type="button" className="btn btn--amber" disabled={busy || !welcome.trim()} onClick={playWelcome}>▶ Play welcome to all teams</button>
+              {welcomeSet && <span className="muted small">Sent. Teams hear it within a few seconds.</span>}
+            </div>
           </section>
         </div>
+
+        <section className="card">
+          <h2 className="card__title">Solves by challenge</h2>
+          <h3 className="card__sub">Investigation stages</h3>
+          <table className="data data--compact">
+            <thead><tr>{data.stages.map((n, i) => <th key={i} scope="col">{i + 1}. {n}</th>)}<th scope="col">Flag</th></tr></thead>
+            <tbody><tr>{st.stageSolves.map((n, i) => <td key={i} className="num">{n}</td>)}<td className="num">{st.flags}</td></tr></tbody>
+          </table>
+          <h3 className="card__sub">Bank branches</h3>
+          <table className="data data--compact">
+            <thead><tr>{data.rounds.banks.map((b, i) => <th key={i} scope="col">{b.name}</th>)}</tr></thead>
+            <tbody><tr>{st.bankSolves.map((n, i) => <td key={i} className="num">{n}</td>)}</tr></tbody>
+          </table>
+          <h3 className="card__sub">Brain teasers</h3>
+          <table className="data data--compact">
+            <thead><tr>{data.rounds.teasers.map((n, i) => <th key={i} scope="col">{n}</th>)}</tr></thead>
+            <tbody><tr>{st.teaserSolves.map((n, i) => <td key={i} className="num">{n}</td>)}</tr></tbody>
+          </table>
+        </section>
 
         <section className="card">
           <h2 className="card__title">Teams <span className="muted">({data.teams.length})</span></h2>
@@ -374,7 +425,8 @@ export default function AdminApp() {
               <table className="data admin-teams">
                 <thead>
                   <tr>
-                    <th scope="col" className="num">#</th><th scope="col">Team</th><th scope="col">Status</th><th scope="col">Progress</th>
+                    <th scope="col" className="num">#</th><th scope="col">Team</th><th scope="col">Status</th><th scope="col">Investigation</th>
+                    <th scope="col">Banks</th><th scope="col">Teasers</th>
                     <th scope="col" className="num">Score</th><th scope="col" className="num">Hints</th><th scope="col" className="num">Wrong</th>
                     <th scope="col">Time</th><th scope="col">Actions</th>
                   </tr>

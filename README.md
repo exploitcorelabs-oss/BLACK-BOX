@@ -1,12 +1,19 @@
 # BLACK BOX: The Northstar Incident
 
-A browser-based incident response investigation game with a live admin panel. Teams play an incident response team at **Northstar Health**, a fictional clinic where patient appointments were altered overnight. They work through simulated emails, sign-in records, staff schedules, access logs and chat messages to find out what happened and recommend a response.
+A browser-based cyber range with a live admin panel. Teams compete across **three rounds** that all feed one combined scoreboard:
 
-This is a safe, fictional training game. It does not connect to any real system, use real credentials or patient data, send email, or perform any real cyber operation. All names, systems and addresses are made up, and domains use the reserved `.example` top-level domain.
+1. **The Northstar Incident** — an incident response investigation. Teams play the response team at **Northstar Health**, a fictional clinic where patient appointments were altered overnight, and work through emails, sign-in records, schedules, access logs and chat messages to find out what happened and recommend a response.
+2. **The bank heist** — five intentionally vulnerable bank-branch web apps, each in its own hardened Docker container. Teams find and exploit a real web vulnerability in each branch to capture its flag. The first team to clear all five wins the heist.
+3. **Brain teasers** — short, self-contained cybersecurity puzzles (encoding, classic ciphers, log analysis, phishing spotting) with server-checked answers and optional hints.
+
+All three rounds are tracked together: one overall score per team, one leaderboard, and per-round breakdowns in the admin dashboard.
+
+The investigation and the brain teasers use only made-up names, systems and `.example` addresses and touch no real system. The bank heist deploys **deliberately vulnerable software**: run those containers only on an isolated range you control, never on a shared or production host, and only for an authorised event. See [`banks/README.md`](banks/README.md) for the isolation model and the intended solutions.
 
 - **Game:** `/`, built with React (Vite).
 - **Admin panel:** `/admin`, with an e-mail and password account. The first person to sign up there becomes the admin, and sign-up closes straight after.
-- **Server:** Node.js with Express. It stores teams and progress, checks every answer and the flag, and computes the scores. Answers, hints and the flag never reach players' browsers until they have earned them.
+- **Server:** Node.js with Express. It stores teams and progress across all three rounds, checks every answer, bank flag and teaser answer, and computes the combined score. Answers, hints, bank flags and the final flag never reach players' browsers until they have earned them.
+- **Bank branches:** five standalone Node containers, started with their own `banks/docker-compose.banks.yml`. They are isolated from the main app and from each other.
 
 ## Requirements
 
@@ -63,7 +70,21 @@ sudo nginx -t && sudo systemctl reload nginx
 sudo certbot --nginx -d game.example.com
 ```
 
-Keep `TRUST_PROXY=1` in `.env` when nginx is in front, so rate limits see players' real IP addresses. Only expose ports 80 and 443 in your firewall (for example `ufw allow 'Nginx Full'`).
+Keep `TRUST_PROXY=1` in `.env` when nginx is in front, so rate limits see players' real IP addresses. Expose ports 80 and 443 for the main app (for example `ufw allow 'Nginx Full'`), and if you run the bank heist, also the bank ports: `sudo ufw allow 8101:8105/tcp`.
+
+### The bank heist round
+
+The five vulnerable branches run from their own compose file so they stay separate from the main app:
+
+```bash
+cd /opt/blackbox/banks
+docker compose -f docker-compose.banks.yml up -d --build
+sudo ufw allow 8101:8105/tcp        # players reach branches on 8101–8105
+```
+
+Each branch is published on `0.0.0.0:810x` so teams can reach it directly by host and port (for example `http://YOUR_SERVER:8101/`). Every container runs read-only as a non-root user, with all Linux capabilities dropped, strict memory/CPU/process limits, and on its own internal Docker network, so even a full compromise of one branch stays inside that container. Read [`banks/README.md`](banks/README.md) before an event for the isolation details, how to change each flag, and the intended exploit for each branch.
+
+Stop and wipe the heist with `docker compose -f docker-compose.banks.yml down`. Branch state is in-memory only, so it resets on restart.
 
 ### Configuration
 
@@ -97,10 +118,11 @@ The panel refreshes every 5 seconds and shows:
   - **Teams can reset themselves.** Off for competitions, so a team cannot wipe its hint penalties. Turn it on for practice sessions.
   - **Time limit** for every team, in minutes.
 - **Announcement:** a message shown at the top of every team's screen, with a sound. Teams pick it up within 10 seconds.
-- **Teams:** status, progress through the six stages and the flag, score, hints, wrong answers, time used and time left. For each team: **+5 min**, **+15** (extra time), **Rename**, **Reset** (erase its progress) and **Delete**. Reset and Delete ask for confirmation.
-- **Stage solves:** how many teams have solved each stage, which shows where teams get stuck.
+- **Welcome voice:** type (or keep the default) a short welcome and broadcast it. Every team's browser speaks it aloud with the Web Speech API — no audio files. Use it to open the arena. Teams pick it up within 10 seconds, and each broadcast is spoken once per team.
+- **Teams:** status, combined score, per-round progress (the six investigation stages and flag, the five bank branches, and the brain teasers), hints, wrong answers, time used and time left, plus a trophy on the team that won the heist. For each team: **+5 min**, **+15** (extra time), **Rename**, **Reset** (erase its progress) and **Delete**. Reset and Delete ask for confirmation.
+- **Solves by challenge:** how many teams have solved each investigation stage, each bank branch and each teaser, which shows where teams get stuck.
 - **Activity:** a live feed of registrations, solves, hints, wrong flag attempts, flag captures and admin actions.
-- **Export CSV:** the scoreboard with ranks, scores, hints, attempts and times.
+- **Export CSV:** the scoreboard with ranks, the combined total and each round's score (investigation, banks, teasers), heist status, hints, attempts and times.
 
 ## Game flow
 
@@ -119,7 +141,11 @@ The panel refreshes every 5 seconds and shows:
 
 The timer creates urgency but never stops a team from finishing. After it reaches zero it counts overtime.
 
-## Scoring (out of 100)
+## Scoring
+
+Every round feeds one combined total, shown in each team's HUD, on the leaderboard and in the admin dashboard.
+
+**Investigation (out of 100)**
 
 | Item | Points |
 | --- | --- |
@@ -130,27 +156,32 @@ The timer creates urgency but never stops a team from finishing. After it reache
 | Stage 5 | 20 |
 | Stage 6, final report (3 per correct field) | 15 |
 | Correct final flag | 10 |
-| Each hint | −2, at most −12 in total |
+| Each investigation hint | −2, at most −12 in total |
 
-The score never drops below zero.
+**Bank heist** — 50 points per branch captured (5 branches = 250), minus 2 per bank hint used. The first team to capture all five branches is flagged as the heist winner.
+
+**Brain teasers** — 25 points per teaser solved (4 teasers = 100), minus 2 per teaser hint used.
+
+**Combined total: up to 450.** No round or the overall score ever drops below zero.
 
 ## Sound
 
-All sound effects are synthesised live with the Web Audio API, so there are no audio files. Correct answers, wrong answers, hints, stage unlocks, announcements and timer milestones each have their own sound. Faint random "anomaly" sounds play during the investigation, and capturing the flag plays a deliberately strange sequence. Teams can switch sound off from the header.
+All sound effects are synthesised live with the Web Audio API, so there are no audio files. Correct answers, wrong answers, hints, stage unlocks, bank and teaser captures, announcements and timer milestones each have their own sound. Faint random "anomaly" sounds play during the investigation, and capturing the flag plays a deliberately strange sequence. The welcome voice uses the Web Speech API instead. Teams can switch sound off from the header.
 
 ## Project structure
 
 ```
-server/content.js     ALL game content: story, evidence, questions, accepted answers, hints, scoring, flag, debrief
-server/game.js        Answer checking, scoring, and what each player may see
+server/content.js     ALL game content: investigation, bank branches, teasers, arena welcome, scoring, flags, debrief
+server/game.js        Answer checking, combined scoring, round logic, and what each player may see
 server/store.js       JSON-file storage (atomic writes)
 server/auth.js        Admin accounts: first sign-up becomes admin, scrypt password hashes, sessions
 server/reset-admin.js Removes admin accounts if you are locked out
-server/index.js       Express server: team API, admin API, security headers, rate limits, serves the built app
-client/src/game/      React game screens
+server/index.js       Express server: team API, admin API (incl. welcome broadcast), security headers, rate limits
+client/src/game/      React game screens (investigation + rounds.jsx for banks and teasers)
 client/src/admin/     React admin panel
 client/src/sound.js   Synthesised sound effects
 client/src/styles.css Styles (dark navy, cyan and amber; responsive; reduced-motion aware)
+banks/                Five vulnerable bank branches, their Dockerfiles and docker-compose.banks.yml (see banks/README.md)
 test/                 Server tests (node --test)
 deploy/               nginx and systemd examples
 Dockerfile, docker-compose.yml

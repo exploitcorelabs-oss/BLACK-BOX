@@ -34,7 +34,123 @@ const content = {
     stagePoints: [10, 15, 15, 15, 20, 15], // stages 1–6 (6 = final report)
     flagPoints: 10,
     hintPenalty: 2,
-    maxHintPenalty: 12
+    maxHintPenalty: 12,
+    bankPoints: 50, // per bank branch cleared
+    teaserPoints: 25 // per brain teaser solved
+  },
+
+  /* ==================================================================
+   * BANK HEIST ROUND
+   * Five deliberately vulnerable bank branches (own Docker containers,
+   * see banks/). Players exploit each one to reveal its flag, then submit
+   * the flag here. The first team to clear all five is the heist winner.
+   * Keep these flags in step with banks/docker-compose.banks.yml.
+   * host is filled in from the player's own address; only port is fixed.
+   * ================================================================== */
+  banks: {
+    intro:
+      'Five branches of the Meridian banking group run exposed online-banking apps. Each has one classic, exploitable web weakness. Break into a branch, move its vault reserve, and it will show you a proof string. Submit all five here. The first team to empty every vault wins the heist.',
+    safety:
+      'These branches are fictional training targets isolated on their own network. There is no real bank, real money or real data behind them.',
+    pointsPerBranch: 50,
+    branches: [
+      {
+        id: 'riverside', name: 'Riverside Mutual', port: 8101,
+        blurb: 'A classic online-banking login. The sign-in form trusts whatever you type.',
+        flag: 'BLACKBOX-BANK{riverside_sql_injection_login_bypass}',
+        hints: ['The login talks straight to a SQL database.', 'Make the password check always true, or comment it out, to sign in as the manager.']
+      },
+      {
+        id: 'harbor', name: 'Harbor City Credit Union', port: 8102,
+        blurb: 'Member banking. You get your own account — but the account number is in the request.',
+        flag: 'BLACKBOX-BANK{harbor_idor_broken_access_control}',
+        hints: ['The app never checks that an account is yours.', 'Change the account number to reach the branch vault account.']
+      },
+      {
+        id: 'summit', name: 'Summit Federal', port: 8103,
+        blurb: 'Your session is a JSON Web Token. The server checks it loosely.',
+        flag: 'BLACKBOX-BANK{summit_jwt_none_and_weak_secret}',
+        hints: ['Look at the token’s header and how it is verified.', 'Forge a token with role "admin" using alg "none", or the weak secret.']
+      },
+      {
+        id: 'eastgate', name: 'Eastgate Savings', port: 8104,
+        blurb: 'A staff diagnostics console that pings a host you choose.',
+        flag: 'BLACKBOX-BANK{eastgate_os_command_injection}',
+        hints: ['The host you type is dropped into a shell command.', 'Chain a second command to read vault/release_key.txt.']
+      },
+      {
+        id: 'lakeshore', name: 'Lakeshore Trust', port: 8105,
+        blurb: 'Personal banking with transfers between your account and the vault.',
+        flag: 'BLACKBOX-BANK{lakeshore_negative_transfer_logic_flaw}',
+        hints: ['The transfer amount is never checked for sign.', 'Send a negative transfer to the vault to credit yourself past the threshold.']
+      }
+    ]
+  },
+
+  /* ==================================================================
+   * BRAIN-TEASER ROUND
+   * Short, self-contained cybersecurity puzzles. Answers checked on the
+   * server. Accepted answers are tolerant of case and spacing.
+   * ================================================================== */
+  teasers: {
+    intro: 'Quick cybersecurity puzzles between the big rounds. Each has one answer and two optional hints.',
+    pointsPer: 25,
+    items: [
+      {
+        id: 'encoding',
+        title: 'Peel the layers',
+        prompt: 'This string was wrapped in three layers: the answer was ROT13-encoded, then hex-encoded, then Base64-encoded. Unwrap it.',
+        data: 'NjY3NTZlNzE2MjZhNWY2MzY1NjI2NzYyNzA2Mjc5',
+        accept: ['shadow_protocol'],
+        hints: ['Base64-decode it first. You will get a long string of hex digits.', 'Hex-decode that to text, then undo the ROT13.'],
+        explain: 'Base64 → hex ASCII → hex-decode → ROT13 → shadow_protocol.'
+      },
+      {
+        id: 'caesar',
+        title: 'Shift work',
+        prompt: 'A single English word was encrypted with a Caesar cipher (each letter shifted by a fixed amount). Recover the word.',
+        data: 'tpkupnoa',
+        accept: ['midnight'],
+        hints: ['Try shifting every letter back by the same number of places.', 'The shift is 7. t→m, p→i, k→d…'],
+        explain: 'Each letter is shifted forward by 7. Shifting back by 7 gives “midnight”.'
+      },
+      {
+        id: 'impossible-travel',
+        title: 'Two places at once',
+        prompt: 'One account signed in from two places too far apart to travel between in the time shown — a hijacked account. Which username is it?',
+        data:
+          'time   user     city            result\n' +
+          '09:01  rkelly   London, UK      success\n' +
+          '09:04  tmorris  London, UK      success\n' +
+          '09:12  rkelly   London, UK      success\n' +
+          '09:19  dvargas  Berlin, DE      success\n' +
+          '09:21  rkelly   Sydney, AU      success\n' +
+          '09:26  tmorris  London, UK      success\n' +
+          '09:31  dvargas  Berlin, DE      success',
+        accept: ['rkelly'],
+        hints: ['Follow each username down the list and watch the city change.', 'One account is in London at 09:12 and Sydney at 09:21 — impossible.'],
+        explain: 'rkelly is in London at 09:12 and Sydney at 09:21, nine minutes apart: impossible travel.'
+      },
+      {
+        id: 'phish',
+        title: 'Spot the fake',
+        prompt: 'Staff got an email linking to “their bank”, meridianbank.com. One of these links is a look-alike built to fool them. Type the deceptive domain.',
+        data:
+          'accounts.meridianbank.com\n' +
+          'meridianbank.com.account-verify.co\n' +
+          'secure.meridianbank.com\n' +
+          'meridianbank.support',
+        accept: ['meridianbank.com.account-verify.co', 'account-verify.co'],
+        hints: ['The real site is always a sub-name ending in meridianbank.com.', 'Read right to left: which link’s real domain is NOT meridianbank.com?'],
+        explain: 'meridianbank.com.account-verify.co really belongs to account-verify.co; “meridianbank.com” is only a subdomain label to look convincing.'
+      }
+    ]
+  },
+
+  /* Default spoken welcome. The admin can change the text and trigger it. */
+  arena: {
+    welcomeDefault:
+      'Welcome, operators, to the BLACK BOX arena. The clock is live. Trust the evidence, break the banks, and may the sharpest team win.'
   },
 
   /* ------------------------------------------------------------------

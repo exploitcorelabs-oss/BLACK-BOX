@@ -543,3 +543,39 @@ a.btn { text-decoration: none; }
 .feed__item.is-admin { color: var(--amber); }
 
 .field-gap { margin-top: 0.8rem; }
+
+/* ---------- Rounds ---------- */
+.roundbar { display: flex; gap: 0.5rem; align-items: stretch; flex-wrap: wrap;
+  padding: 0.6rem clamp(0.75rem, 3vw, 2rem); background: rgba(14, 26, 48, 0.95); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
+.roundbar__tab { display: grid; gap: 0.05rem; text-align: left; padding: 0.4rem 0.9rem; border-radius: 10px; border: 1px solid var(--line);
+  background: var(--panel); color: var(--text-2); font: inherit; cursor: pointer; }
+.roundbar__tab:hover { border-color: var(--cyan); }
+.roundbar__tab.is-active { background: var(--panel-2); border-color: var(--cyan); color: var(--text); box-shadow: 0 0 0 1px var(--cyan) inset; }
+.roundbar__label { font-weight: 700; }
+.roundbar__note { font-size: 0.78rem; color: var(--muted); }
+.roundbar__total { margin-left: auto; display: grid; justify-items: end; align-content: center; padding: 0.2rem 0.5rem; }
+.roundbar__score { font-size: 1.4rem; font-weight: 800; color: var(--gold, var(--amber)); line-height: 1; font-variant-numeric: tabular-nums; }
+@media (max-width: 620px) { .roundbar__total { margin-left: 0; } .roundbar { gap: 0.35rem; } .roundbar__tab { padding: 0.35rem 0.6rem; } }
+
+.branch-grid, .teaser-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1rem; }
+.branch__head, .teaser .branch__head { display: flex; justify-content: space-between; align-items: center; gap: 0.6rem; }
+.branch__head h3, .teaser .branch__head h3 { margin: 0; font-size: 1.1rem; }
+.branch--done, .teaser--done { border-color: rgba(79, 224, 163, 0.5); background: linear-gradient(180deg, rgba(79, 224, 163, 0.06), var(--panel)); }
+.branch__url { margin: 0.5rem 0; }
+.branch__url a { font-weight: 700; }
+.teaser__data { white-space: pre-wrap; font-size: 0.9rem; line-height: 1.5; }
+.heist-done { border: 1px solid var(--amber); background: var(--amber-dim); }
+.heist-done h2 { color: var(--amber); margin-top: 0; }
+.card--flag .task__q { margin-top: 0; }
+
+/* ---------- Admin: rounds ---------- */
+.roundcols { display: flex; gap: 2px; align-items: center; }
+.rpip { width: 11px; height: 11px; border-radius: 3px; background: var(--line); }
+.rpip.on { background: var(--good); }
+.rpip--bank.on { background: var(--amber); }
+.heist-flag { color: var(--amber); font-weight: 800; }
+
+.heist-banner { border: 1px solid var(--amber); background: var(--amber-dim); }
+.heist-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.3rem; }
+.card .heist-list li + li { margin-top: 0; }
+.heist-rank { display: inline-block; min-width: 5.5rem; font-weight: 800; color: var(--amber); }

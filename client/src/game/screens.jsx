@@ -236,16 +236,18 @@ const Badge = ({ s }) => <span className={'badge badge--' + s}>{STATUS[s]}</span
 export function DebriefScreen({ content, data, debrief: d, elapsed, leaderboard, onPlayAgain }) {
   const score = data.progress.score;
   const sc = content.scoring;
+  const o = data.progress.overall;
   return (
     <section className="screen screen--debrief">
       <header className="debrief-hero">
-        <p className="eyebrow">Debrief · Case closed</p>
+        <p className="eyebrow">Results · Combined score across every round</p>
         <h1 id="screen-title" tabIndex={-1}>Team {data.team.name}</h1>
-        <div className="scoreline"><span className="scoreline__num">{score.total}</span><span className="scoreline__of">/ 100</span></div>
+        <div className="scoreline"><span className="scoreline__num">{o.total}</span><span className="scoreline__of">/ {o.maxTotal}</span></div>
         <dl className="stats">
+          <div><dt>Investigation</dt><dd>{o.rounds.investigation.points} / 100</dd></div>
+          <div><dt>Bank heist</dt><dd>{o.rounds.banks.cleared} / {o.rounds.banks.max} vaults{o.heistDone && <span className="badge badge--confirmed"> all cleared</span>}</dd></div>
+          <div><dt>Brain teasers</dt><dd>{o.rounds.teasers.solved} / {o.rounds.teasers.max}</dd></div>
           <div><dt>Time taken</dt><dd>{duration(elapsed)} {elapsed > data.timeLimitMs && <Badge s="unknown" />}</dd></div>
-          <div><dt>Hints used</dt><dd>{score.hints}</dd></div>
-          <div><dt>Final flag</dt><dd>{data.progress.flag.solved ? <span className="badge badge--confirmed">Correct</span> : <span className="badge badge--bad">Not captured</span>}</dd></div>
         </dl>
       </header>
 
@@ -258,13 +260,19 @@ export function DebriefScreen({ content, data, debrief: d, elapsed, leaderboard,
               {score.parts.map((x) => <tr key={x.label}><td>{x.label}</td><td className="num">{x.pts} / {x.max}</td></tr>)}
               <tr><td>Hints ({score.hints} × −{sc.hintPenalty}, max −{sc.maxHintPenalty})</td><td className="num">−{score.penalty}</td></tr>
             </tbody>
-            <tfoot><tr><th scope="row">Total</th><td className="num"><strong>{score.total} / 100</strong></td></tr></tfoot>
+            <tfoot>
+              <tr><th scope="row">Investigation</th><td className="num">{score.total} / 100</td></tr>
+              <tr><td>Bank heist ({o.rounds.banks.cleared}/{o.rounds.banks.max} vaults)</td><td className="num">{o.rounds.banks.points} / {o.rounds.banks.maxPoints}</td></tr>
+              <tr><td>Brain teasers ({o.rounds.teasers.solved}/{o.rounds.teasers.max})</td><td className="num">{o.rounds.teasers.points} / {o.rounds.teasers.maxPoints}</td></tr>
+              <tr><th scope="row">Combined total</th><td className="num"><strong>{o.total} / {o.maxTotal}</strong></td></tr>
+            </tfoot>
           </table>
         </section>
         <section className="card">
           <h2 className="card__title">What happened</h2>
           {d ? <p>{d.summary}</p> : <p className="muted">Loading…</p>}
           {d && <p className="muted small">The flag was <code>{d.flag}</code>.</p>}
+          {o.heistDone && <p className="muted small">Your team emptied all {o.rounds.banks.max} bank vaults.</p>}
         </section>
       </div>
 
@@ -273,13 +281,16 @@ export function DebriefScreen({ content, data, debrief: d, elapsed, leaderboard,
           <h2 className="card__title">Leaderboard</h2>
           <div className="table-wrap" tabIndex={0} role="region" aria-label="Leaderboard (scrollable)">
             <table className="data">
-              <thead><tr><th scope="col">#</th><th scope="col">Team</th><th scope="col" className="num">Score</th><th scope="col">Progress</th><th scope="col">Time</th></tr></thead>
+              <thead><tr><th scope="col">#</th><th scope="col">Team</th><th scope="col" className="num">Score</th><th scope="col">Investigation</th><th scope="col">Banks</th><th scope="col">Teasers</th></tr></thead>
               <tbody>
                 {leaderboard.map((r, i) => (
                   <tr key={r.name} className={r.name === data.team.name ? 'is-me' : undefined}>
-                    <td>{i + 1}</td><td>{r.name}</td><td className="num">{r.score}</td>
-                    <td>{r.flag ? 'Flag captured' : `${r.solved} / ${content.stages.length} stages`}</td>
-                    <td>{duration(r.elapsedMs)}{r.finished ? '' : ' (playing)'}</td>
+                    <td>{i + 1}</td>
+                    <td>{r.name}{r.heistDone && <span className="badge badge--likely"> heist</span>}</td>
+                    <td className="num"><strong>{r.score}</strong></td>
+                    <td>{r.flag ? 'flag ✓' : `${r.stages} / ${content.stages.length}`}</td>
+                    <td>{r.banks} / {content.banks.branches.length}</td>
+                    <td>{r.teasers} / {content.teasers.items.length}</td>
                   </tr>
                 ))}
               </tbody>

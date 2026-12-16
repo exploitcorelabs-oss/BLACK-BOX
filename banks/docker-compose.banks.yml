@@ -1,0 +1,90 @@
+# BLACK BOX — bank heist round: five deliberately vulnerable CTF targets.
+#
+# ISOLATION (read banks/README.md before running):
+#   - Each target runs in its own container on its own INTERNAL network, so it
+#     has no route to the internet, to the host, to the main BLACK BOX server,
+#     or to the other challenge containers. The vulnerability stays inside the
+#     disposable target.
+#   - Containers run as a non-root user, drop all Linux capabilities, cannot
+#     gain new privileges, have a read-only root filesystem, and are capped on
+#     memory, CPU and process count so one cannot take down the host.
+#   - Only the HTTP port of each target is published, so players can reach it.
+#
+# Change a branch's flag by editing BRANCH_FLAG below (keep them in step with
+# the "banks" section of server/content.js). Start with:
+#   docker compose -f docker-compose.banks.yml up -d --build
+
+x-hardening: &hardening
+  restart: unless-stopped
+  read_only: true
+  tmpfs:
+    - /tmp
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  pids_limit: 128
+  mem_limit: 160m
+  cpus: 0.5
+  logging:
+    driver: json-file
+    options: { max-size: "5m", max-file: "3" }
+
+services:
+  branch1:
+    <<: *hardening
+    build: { context: ., dockerfile: branch1-sqli/Dockerfile }
+    container_name: blackbox-branch1
+    environment:
+      BRANCH_FLAG: "BLACKBOX-BANK{riverside_sql_injection_login_bypass}"
+    ports: ["8101:3000"]
+    networks: [branch1net]
+
+  branch2:
+    <<: *hardening
+    build: { context: ., dockerfile: branch2-idor/Dockerfile }
+    container_name: blackbox-branch2
+    environment:
+      BRANCH_FLAG: "BLACKBOX-BANK{harbor_idor_broken_access_control}"
+    ports: ["8102:3000"]
+    networks: [branch2net]
+
+  branch3:
+    <<: *hardening
+    build: { context: ., dockerfile: branch3-jwt/Dockerfile }
+    container_name: blackbox-branch3
+    environment:
+      BRANCH_FLAG: "BLACKBOX-BANK{summit_jwt_none_and_weak_secret}"
+    ports: ["8103:3000"]
+    networks: [branch3net]
+
+  branch4:
+    <<: *hardening
+    build: { context: ., dockerfile: branch4-cmdi/Dockerfile }
+    container_name: blackbox-branch4
+    environment:
+      BRANCH_FLAG: "BLACKBOX-BANK{eastgate_os_command_injection}"
+    # branch4 writes its key file at startup; give it a small writable tmpfs.
+    tmpfs:
+      - /tmp
+      - /app/branch4-cmdi/vault
+    ports: ["8104:3000"]
+    networks: [branch4net]
+
+  branch5:
+    <<: *hardening
+    build: { context: ., dockerfile: branch5-logic/Dockerfile }
+    container_name: blackbox-branch5
+    environment:
+      BRANCH_FLAG: "BLACKBOX-BANK{lakeshore_negative_transfer_logic_flaw}"
+    ports: ["8105:3000"]
+    networks: [branch5net]
+
+# Every network is internal: containers can accept published traffic but cannot
+# open outbound connections anywhere.
+networks:
+  branch1net: { internal: true }
+  branch2net: { internal: true }
+  branch3net: { internal: true }
+  branch4net: { internal: true }
+  branch5net: { internal: true }

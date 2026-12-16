@@ -19,6 +19,7 @@ function defaults() {
       submissionsOpen: true,
       showLeaderboard: false,
       allowTeamReset: false,
+      welcome: null,
       announcement: '',
       timeLimitMinutes: content.timeLimitMinutes
     },
